@@ -176,6 +176,7 @@ export type Settings = {
     -readonly [K in SettingKey]: WidenSettingValue<(typeof SETTINGS_CONFIG)[K]['defaultValue']>;
 };
 
+// fallow-ignore-next-line test-only-export -- Shared test fixture factory for default settings
 export function getDefaultSettings(): Settings {
     return Object.fromEntries(
         Object.entries(SETTINGS_CONFIG).map(([key, config]) => [key, config.defaultValue])

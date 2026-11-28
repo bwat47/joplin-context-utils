@@ -168,7 +168,7 @@ export function buildRenamedResourceFields(name: string, fileExtension: string):
  * Escapes a resource name for use as a Markdown link or image label, including in tables.
  * Protects label boundaries and literal entity references while leaving other inline markup alone.
  */
-export function escapeLinkLabel(name: string): string {
+function escapeLinkLabel(name: string): string {
     return (
         escapeMarkdownLinkText(name)
             .replace(LINK_LABEL_SPECIAL_CHARS, '\\$&')

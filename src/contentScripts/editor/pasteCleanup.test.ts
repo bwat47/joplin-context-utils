@@ -1,150 +1,9 @@
 import { markdown } from '@codemirror/lang-markdown';
 import { indentUnit } from '@codemirror/language';
-import {
-    Annotation,
-    ChangeSet,
-    EditorSelection,
-    EditorState,
-    StateEffect,
-    Text,
-    Transaction,
-    type Extension,
-} from '@codemirror/state';
+import { Annotation, EditorSelection, EditorState, StateEffect, Transaction, type Extension } from '@codemirror/state';
 import { GFM } from '@lezer/markdown';
 
-import {
-    createPasteCleanupExtension,
-    getListRenumberChanges,
-    getPastedLineChanges,
-    parseListItem,
-    stripDuplicateListMarker,
-} from './pasteCleanup';
-
-describe('stripDuplicateListMarker', () => {
-    it.each([
-        ['- ', '- foo', 'foo'],
-        ['1. ', '- foo', 'foo'],
-        ['- ', '1. foo', 'foo'],
-        ['- ', '1) foo', 'foo'],
-        ['- ', '+ foo', 'foo'],
-        ['  * ', '* foo', 'foo'],
-        ['- ', '   - foo', 'foo'],
-        ['- ', '\t- foo', 'foo'],
-    ])('strips the pasted marker (line %j, paste %j)', (prefix, pasted, expected) => {
-        expect(stripDuplicateListMarker(prefix, pasted)).toBe(expected);
-    });
-
-    it('keeps a pasted task box when the line has no task box', () => {
-        expect(stripDuplicateListMarker('- ', '- [ ] foo')).toBe('[ ] foo');
-        expect(stripDuplicateListMarker('- ', '- [x] foo')).toBe('[x] foo');
-    });
-
-    it('strips the pasted marker and task box when the line has a task box', () => {
-        expect(stripDuplicateListMarker('- [ ] ', '- [x] foo')).toBe('foo');
-        expect(stripDuplicateListMarker('- [X] ', '- [ ] foo')).toBe('foo');
-        expect(stripDuplicateListMarker('- [ ] ', '- foo')).toBe('foo');
-    });
-
-    it('only affects the first line of a multi-line paste', () => {
-        expect(stripDuplicateListMarker('- ', '- first\n- second')).toBe('first\n- second');
-        expect(stripDuplicateListMarker('- ', '- first\r\n- second')).toBe('first\r\n- second');
-    });
-
-    it('never consumes a leading newline', () => {
-        expect(stripDuplicateListMarker('- ', '\n- foo')).toBe('\n- foo');
-    });
-
-    it('leaves text unchanged when the line prefix is not only a list marker', () => {
-        expect(stripDuplicateListMarker('- foo ', '- bar')).toBe('- bar');
-        expect(stripDuplicateListMarker('', '- bar')).toBe('- bar');
-        expect(stripDuplicateListMarker('> - ', '- bar')).toBe('- bar');
-    });
-
-    it('leaves text unchanged when the paste does not start with a list marker', () => {
-        expect(stripDuplicateListMarker('- ', '**bold**')).toBe('**bold**');
-        expect(stripDuplicateListMarker('- ', '-foo')).toBe('-foo');
-        expect(stripDuplicateListMarker('- ', '---')).toBe('---');
-    });
-});
-
-describe('parseListItem', () => {
-    it.each([
-        [
-            '- foo',
-            { indent: '', token: '-', ordered: false, delimiter: '-', contentStart: 2, hasTaskBox: false, length: 2 },
-        ],
-        [
-            '  12) bar',
-            {
-                indent: '  ',
-                token: '12)',
-                ordered: true,
-                delimiter: ')',
-                contentStart: 6,
-                hasTaskBox: false,
-                length: 6,
-            },
-        ],
-        [
-            '1. [x] done',
-            { indent: '', token: '1.', ordered: true, delimiter: '.', contentStart: 3, hasTaskBox: true, length: 7 },
-        ],
-        [
-            '\t* [ ]',
-            { indent: '\t', token: '*', ordered: false, delimiter: '*', contentStart: 3, hasTaskBox: true, length: 6 },
-        ],
-        [
-            '5.',
-            { indent: '', token: '5.', ordered: true, delimiter: '.', contentStart: 2, hasTaskBox: false, length: 2 },
-        ],
-    ])('parses %j', (text, expected) => {
-        expect(parseListItem(text)).toEqual(expected);
-    });
-
-    it.each(['5.5 apples', '-foo', '---', 'text', '1234567890. too long'])('returns null for %j', (text) => {
-        expect(parseListItem(text)).toBeNull();
-    });
-});
-
-const renumber = (lines: string[], linePrefix: string, tabSize = 4) => {
-    const doc = Text.of(lines);
-    const changes = getListRenumberChanges(
-        doc,
-        1,
-        linePrefix,
-        tabSize,
-        markdown({ extensions: [GFM] }).language.parser
-    );
-    return ChangeSet.of(changes, doc.length).apply(doc).toString();
-};
-
-describe('getListRenumberChanges', () => {
-    it('continues numbering from the prefix number', () => {
-        expect(renumber(['2. a', '1. b', '1. c'], '2. ')).toBe('2. a\n3. b\n4. c');
-    });
-
-    it('returns no changes for a non-ordered prefix', () => {
-        const doc = Text.of(['- a', '1. b']);
-        expect(getListRenumberChanges(doc, 1, '- ', 4)).toEqual([]);
-        expect(getListRenumberChanges(doc, 1, '1. foo ', 4)).toEqual([]);
-    });
-
-    it('returns no changes when numbers are already sequential', () => {
-        expect(getListRenumberChanges(Text.of(['1. a', '2. b']), 1, '1. ', 4)).toEqual([]);
-    });
-
-    it('continues renumbering past an unindented lazy continuation', () => {
-        expect(renumber(['1. a', '2. b', 'lazy continuation', '2. c'], '1. ')).toBe(
-            '1. a\n2. b\nlazy continuation\n3. c'
-        );
-    });
-
-    it('measures tab indentation in columns', () => {
-        expect(renumber(['\t1. a', '\t1. b', '\t\t1. child', '1. outer'], '\t1. ')).toBe(
-            '\t1. a\n\t2. b\n\t\t1. child\n1. outer'
-        );
-    });
-});
+import { createPasteCleanupExtension } from './pasteCleanup';
 
 const createState = (doc: string, ranges: Array<[number, number]>, enabled = true, extensions: Extension[] = []) =>
     EditorState.create({
@@ -211,14 +70,51 @@ describe('createPasteCleanupExtension', () => {
         expect(paste(createState(doc, [[pos, pos]]), '- foo').doc.toString()).toBe(expected);
     });
 
-    it('strips the pasted marker and task box on a task line', () => {
-        const doc = '- [ ] ';
-        expect(paste(createState(doc, [[6, 6]]), '- [x] foo').doc.toString()).toBe('- [ ] foo');
+    it.each([
+        ['1. |', '- foo', '1. foo'],
+        ['- |', '1. foo', '- foo'],
+        ['- |', '1) foo', '- foo'],
+        ['- |', '+ foo', '- foo'],
+        ['  * |', '* foo', '  * foo'],
+        ['- |', '   - foo', '- foo'],
+        ['- |', '\t- foo', '- foo'],
+    ])('strips duplicate marker combinations (%j + %j)', (doc, pasted, expected) => {
+        expect(pasteAt(doc, pasted).doc.toString()).toBe(expected);
     });
 
-    it('keeps a pasted task box on a plain list line', () => {
-        expect(paste(createState('- ', [[2, 2]]), '- [ ] foo').doc.toString()).toBe('- [ ] foo');
+    it.each([
+        ['- [ ] |', '- [x] foo', '- [ ] foo'],
+        ['- [X] |', '- [ ] foo', '- [X] foo'],
+        ['- [ ] |', '- foo', '- [ ] foo'],
+    ])('strips the pasted marker and task box on a task line (%j + %j)', (doc, pasted, expected) => {
+        expect(pasteAt(doc, pasted).doc.toString()).toBe(expected);
     });
+
+    it.each([
+        ['- [ ] foo', '- [ ] foo'],
+        ['- [x] foo', '- [x] foo'],
+    ])('keeps a pasted task box on a plain list line (%j)', (pasted, expected) => {
+        expect(pasteAt('- |', pasted).doc.toString()).toBe(expected);
+    });
+
+    it('never consumes a leading newline', () => {
+        expect(pasteAt('- |', '\n- foo').doc.toString()).toBe('- \n- foo');
+    });
+
+    it.each([
+        ['- foo |', '- bar', '- foo - bar'],
+        ['|', '- bar', '- bar'],
+        ['> - |', '- bar', '> - - bar'],
+    ])('does not strip when the line prefix is not only a list marker (%j)', (doc, pasted, expected) => {
+        expect(pasteAt(doc, pasted).doc.toString()).toBe(expected);
+    });
+
+    it.each(['**bold**', '-foo', '---', '5.5 apples', '1234567890. too long'])(
+        'does not strip when pasted text does not start with a list marker (%j)',
+        (pasted) => {
+            expect(pasteAt('- |', pasted).doc.toString()).toBe(`- ${pasted}`);
+        }
+    );
 
     it('strips when pasting before existing item text', () => {
         const result = paste(createState('  * bar', [[4, 4]]), '* foo');
@@ -309,6 +205,13 @@ describe('createPasteCleanupExtension', () => {
             ['a paste after item text', '1. x |\n2. y', '1. a\n2. b', '1. x 1. a\n2. b\n2. y'],
         ])('does not renumber for %s', (_name, doc, pasted, expected) => {
             expect(pasteAt(doc, pasted).doc.toString()).toBe(expected);
+        });
+
+        it('measures tab indentation in columns when renumbering', () => {
+            const tabs = [indentUnit.of('\t'), EditorState.tabSize.of(4)];
+            expect(pasteAt('1. x\n\t1. |\n\t1. b\n\t\t1. child\n2. outer', '1. a', true, tabs).doc.toString()).toBe(
+                '1. x\n\t1. a\n\t2. b\n\t\t1. child\n2. outer'
+            );
         });
 
         it('does not renumber when disabled', () => {
@@ -543,26 +446,5 @@ describe('createPasteCleanupExtension', () => {
         it('does not re-indent when disabled', () => {
             expect(pasteAt('  - |', '- a\n- b', false).doc.toString()).toBe('  - - a\n- b');
         });
-    });
-});
-
-const reindent = (doc: string, pasteFrom: number, pasted: string, linePrefix: string) =>
-    getPastedLineChanges(
-        Text.of(doc.split('\n')),
-        pasteFrom,
-        pasted,
-        linePrefix,
-        4,
-        (columns) => ' '.repeat(columns),
-        markdown({ extensions: [GFM] }).language.parser
-    );
-
-describe('getPastedLineChanges', () => {
-    it('returns no changes for a single-line paste', () => {
-        expect(reindent('  - a', 4, '- a', '  - ')).toEqual([]);
-    });
-
-    it('replaces only the leading whitespace of later lines', () => {
-        expect(reindent('  - - a\n- b', 4, '- a\n- b', '  - ')).toEqual([{ from: 8, to: 8, insert: '  ' }]);
     });
 });

@@ -5,7 +5,6 @@ import { findHtmlImage } from '../contentScripts/editor/htmlImage';
 import {
     buildLinkLabelReplacement,
     buildRenamedResourceFields,
-    escapeLinkLabel,
     fetchReferencingNotes,
     fetchResourceProperties,
     formatFileSize,
@@ -130,6 +129,8 @@ describe('buildRenamedResourceFields', () => {
     });
 });
 
+const escapeMarkdownLabel = (name: string): string => buildLinkLabelReplacement(name, { from: 0, to: 0, text: '' });
+
 describe('link labels', () => {
     it.each(['alt="photo.png"', ''])('preserves table cells when updating HTML %s with pipes', (alt) => {
         const html = `<img src=":/${RESOURCE_ID}" ${alt} width="200">`;
@@ -153,7 +154,7 @@ describe('link labels', () => {
     });
 
     it('escapes characters that would break a link label', () => {
-        expect(escapeLinkLabel('a [draft] | b\\c')).toBe('a \\[draft\\] \\| b\\\\c');
+        expect(escapeMarkdownLabel('a [draft] | b\\c')).toBe('a \\[draft\\] \\| b\\\\c');
     });
 
     it.each([
@@ -169,13 +170,13 @@ describe('link labels', () => {
         { name: 'Tom & Jerry, a < b, my_image.png', escaped: 'Tom & Jerry, a &lt; b, my_image.png' },
         { name: '&amp Jerry &#12345678; &#x1234567;', escaped: '&amp Jerry &#12345678; &#x1234567;' },
     ])('escapes "$name" for a label', ({ name, escaped }) => {
-        expect(escapeLinkLabel(name)).toBe(escaped);
+        expect(escapeMarkdownLabel(name)).toBe(escaped);
     });
 
     it.each(['link', 'image'])('preserves the resource %s and subsequent inline code', (kind) => {
         const url = `:/${RESOURCE_ID}`;
         const prefix = kind === 'image' ? '!' : '';
-        const label = escapeLinkLabel('`draft [1] <span title="');
+        const label = escapeMarkdownLabel('`draft [1] <span title="');
         const doc = `${prefix}[${label}](${url}) then \`code\` and ">`;
         const tree = parser.parse(doc);
         const paragraph = tree.topNode.firstChild!;
@@ -197,13 +198,13 @@ describe('link labels', () => {
     it('keeps literal entity names distinct from angle brackets', () => {
         const title = '&lt;attachment&gt;';
 
-        expect(escapeLinkLabel(title)).toBe('&amp;lt;attachment&amp;gt;');
+        expect(escapeMarkdownLabel(title)).toBe('&amp;lt;attachment&amp;gt;');
         expect(isDefaultLinkLabel('&amp;lt;attachment&amp;gt;', resource({ title }))).toBe(true);
     });
 
     it.each(['<attachment> <img> <>', '&lt;attachment&gt;'])('preserves the displayed name "%s"', (title) => {
         const label = document.createElement('span');
-        label.innerHTML = escapeLinkLabel(title);
+        label.innerHTML = escapeMarkdownLabel(title);
 
         expect(label.textContent).toBe(title);
         expect(label.children).toHaveLength(0);

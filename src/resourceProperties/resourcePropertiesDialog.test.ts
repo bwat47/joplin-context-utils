@@ -2,25 +2,15 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { vi } from 'vitest';
 
+import type { DialogResult } from 'api/types';
 import type { ResourceProperties } from './resourceData';
 import {
-    buildResourcePropertiesDialogHtml,
     createResourcePropertiesDialog,
-    parseResourcePropertiesFormData,
     type ResourcePropertiesDialogInput,
+    type ResourcePropertiesDialogResult,
 } from './resourcePropertiesDialog';
 
-const dialogMocks = vi.hoisted(() => ({
-    create: vi.fn(),
-    setButtons: vi.fn(),
-    addScript: vi.fn(),
-    setHtml: vi.fn(),
-    open: vi.fn(),
-}));
-
-vi.mock('api', () => ({
-    default: { views: { dialogs: dialogMocks } },
-}));
+type JoplinDialogApi = NonNullable<Parameters<typeof createResourcePropertiesDialog>[0]>;
 
 const webviewScript = readFileSync(
     resolve(process.cwd(), 'src/resourceProperties/webview/resourcePropertiesDialog.js'),
@@ -51,12 +41,6 @@ function input(overrides: Partial<ResourcePropertiesDialogInput> = {}): Resource
     };
 }
 
-/** Renders the dialog into the document and returns its form, as the Joplin webview would. */
-function renderDialog(html: string): HTMLFormElement {
-    document.body.innerHTML = html;
-    return document.querySelector('form')!;
-}
-
 /** Serializes a form the way Joplin's webview does: one entry per `FormData` key, keyed by form name. */
 function serializeForm(form: HTMLFormElement): Record<string, Record<string, FormDataEntryValue>> {
     return { [form.getAttribute('name')!]: Object.fromEntries(new FormData(form)) };
@@ -66,9 +50,55 @@ function field(form: HTMLFormElement, name: string): HTMLInputElement {
     return form.elements.namedItem(name) as HTMLInputElement;
 }
 
-describe('resource properties dialog form', () => {
-    it('shows the resource properties and referencing notes', () => {
-        const form = renderDialog(buildResourcePropertiesDialogHtml(input()));
+/**
+ * Fake Joplin dialog API backed by jsdom. `setHtml` mounts the dialog HTML into
+ * `document.body`, and `open` serializes the rendered `<form>` (or delegates to
+ * `onOpen` so tests can inspect/mutate the DOM or simulate cancel/malformed data).
+ */
+function createDialogApi(onOpen?: (form: HTMLFormElement) => DialogResult | Promise<DialogResult>) {
+    return {
+        create: vi.fn<JoplinDialogApi['create']>().mockResolvedValue('handle'),
+        setButtons: vi.fn<JoplinDialogApi['setButtons']>().mockResolvedValue(undefined),
+        addScript: vi.fn<JoplinDialogApi['addScript']>().mockResolvedValue(undefined),
+        setHtml: vi.fn<JoplinDialogApi['setHtml']>().mockImplementation((_handle, html) => {
+            document.body.innerHTML = html;
+            return Promise.resolve(undefined);
+        }),
+        open: vi.fn<JoplinDialogApi['open']>().mockImplementation(() => {
+            const form = document.querySelector('form')!;
+            if (onOpen) {
+                return Promise.resolve(onOpen(form));
+            }
+            return Promise.resolve({ id: 'ok', formData: serializeForm(form) });
+        }),
+    } satisfies JoplinDialogApi;
+}
+
+async function openDialog(
+    overrides: Partial<ResourcePropertiesDialogInput> = {},
+    onOpen?: (form: HTMLFormElement) => DialogResult | Promise<DialogResult>
+): Promise<{
+    result: ResourcePropertiesDialogResult | null;
+    form: HTMLFormElement;
+    dialogs: ReturnType<typeof createDialogApi>;
+}> {
+    const dialogs = createDialogApi(onOpen);
+    const prompt = await createResourcePropertiesDialog(dialogs);
+    const result = await prompt(input(overrides));
+    return { result, form: document.querySelector('form')!, dialogs };
+}
+
+const runScript = (): void => {
+    window.eval(webviewScript);
+};
+
+afterEach(() => {
+    document.body.replaceChildren();
+});
+
+describe('resource properties dialog', () => {
+    it('shows the resource properties and referencing notes', async () => {
+        const { form, result } = await openDialog();
 
         expect(field(form, 'name').value).toBe('photo.png');
         expect(form.querySelector('.resource-id')?.textContent).toBe('a'.repeat(32));
@@ -76,20 +106,17 @@ describe('resource properties dialog form', () => {
         expect(form.textContent).toContain('2.0 KB (2,048 bytes)');
         expect(form.textContent).toContain('Referenced by (1)');
         expect([...form.querySelectorAll('.notes li')].map((item) => item.textContent)).toEqual(['First note']);
+        expect(result).toEqual({ name: 'photo.png', updateLinkLabel: true });
     });
 
-    it('escapes resource and note values', () => {
-        const form = renderDialog(
-            buildResourcePropertiesDialogHtml(
-                input({
-                    resource: resource({ title: '"><img src=x onerror=alert(1)>' }),
-                    referencingNotes: [
-                        { id: 'n1', title: '<b>bold</b>' },
-                        { id: 'n2', title: '' },
-                    ],
-                })
-            )
-        );
+    it('escapes resource and note values', async () => {
+        const { form } = await openDialog({
+            resource: resource({ title: '"><img src=x onerror=alert(1)>' }),
+            referencingNotes: [
+                { id: 'n1', title: '<b>bold</b>' },
+                { id: 'n2', title: '' },
+            ],
+        });
 
         expect(form.querySelector('img')).toBeNull();
         expect(form.querySelector('b')).toBeNull();
@@ -100,93 +127,82 @@ describe('resource properties dialog form', () => {
         ]);
     });
 
-    it('falls back to the filename for an untitled resource', () => {
-        const form = renderDialog(buildResourcePropertiesDialogHtml(input({ resource: resource({ title: '' }) })));
+    it('falls back to the filename for an untitled resource', async () => {
+        const { form } = await openDialog({ resource: resource({ title: '' }) });
 
         expect(field(form, 'name').value).toBe('photo.png');
     });
 
-    it('says when no notes reference the resource', () => {
-        const form = renderDialog(buildResourcePropertiesDialogHtml(input({ referencingNotes: [] })));
+    it('says when no notes reference the resource', async () => {
+        const { form } = await openDialog({ referencingNotes: [] });
 
         expect(form.querySelector('.empty')?.textContent).toBe('No notes reference this resource.');
     });
 
-    it('omits the link text option when the link has no label', () => {
-        const form = renderDialog(buildResourcePropertiesDialogHtml(input({ canUpdateLinkLabel: false })));
+    it('omits the link text option when the link has no label', async () => {
+        const { form, result } = await openDialog({ canUpdateLinkLabel: false });
 
         expect(form.elements.namedItem('updateLinkLabel')).toBeNull();
-        expect(parseResourcePropertiesFormData(serializeForm(form))?.updateLinkLabel).toBe(false);
+        expect(result?.updateLinkLabel).toBe(false);
     });
 
-    it.each([true, false])('round-trips the link text option when checked is %s', (checked) => {
-        const form = renderDialog(buildResourcePropertiesDialogHtml(input({ updateLinkLabelByDefault: checked })));
-        field(form, 'name').value = '  Renamed.png  ';
+    it.each([true, false])('round-trips the link text option when checked is %s', async (checked) => {
+        const { result } = await openDialog({ updateLinkLabelByDefault: checked }, (form) => {
+            field(form, 'name').value = '  Renamed.png  ';
+            return { id: 'ok', formData: serializeForm(form) };
+        });
 
-        expect(parseResourcePropertiesFormData(serializeForm(form))).toEqual({
+        expect(result).toEqual({
             name: 'Renamed.png',
             updateLinkLabel: checked,
         });
     });
 
-    it('returns null when the form data is missing', () => {
-        expect(parseResourcePropertiesFormData(undefined)).toBeNull();
-    });
-});
+    it('returns null when the form data is missing', async () => {
+        const { result } = await openDialog({}, () => ({ id: 'ok' }));
 
-const runScript = (): void => {
-    window.eval(webviewScript);
-};
-
-describe('resource properties webview script', () => {
-    it('focuses the name without selecting any text', () => {
-        const form = renderDialog(buildResourcePropertiesDialogHtml(input()));
-        runScript();
-
-        const name = field(form, 'name');
-        expect(document.activeElement).toBe(name);
-        expect(name.selectionStart).toBe(name.selectionEnd);
-    });
-});
-
-describe('createResourcePropertiesDialog', () => {
-    beforeEach(() => {
-        vi.resetAllMocks();
-        dialogMocks.create.mockResolvedValue('handle');
+        expect(result).toBeNull();
     });
 
-    it('returns the saved changes', async () => {
-        dialogMocks.open.mockResolvedValue({
-            id: 'ok',
-            formData: { resourceProperties: { name: 'New.png', updateLinkLabel: 'on' } },
+    it('focuses the name without selecting any text when the webview script runs', async () => {
+        let activeElement: Element | null = null;
+        let selectionStart: number | null = null;
+        let selectionEnd: number | null = null;
+
+        const { form } = await openDialog({}, (renderedForm) => {
+            runScript();
+            const name = field(renderedForm, 'name');
+            activeElement = document.activeElement;
+            selectionStart = name.selectionStart;
+            selectionEnd = name.selectionEnd;
+            return { id: 'cancel' };
         });
-        const prompt = await createResourcePropertiesDialog();
 
-        await expect(prompt(input())).resolves.toEqual({ name: 'New.png', updateLinkLabel: true });
-        expect(dialogMocks.setHtml).toHaveBeenCalledWith('handle', expect.stringContaining('photo.png'));
+        expect(activeElement).toBe(field(form, 'name'));
+        expect(selectionStart).toBe(selectionEnd);
     });
 
     it('returns null when cancelled', async () => {
-        dialogMocks.open.mockResolvedValue({ id: 'cancel' });
-        const prompt = await createResourcePropertiesDialog();
+        const { result } = await openDialog({}, () => ({ id: 'cancel' }));
 
-        await expect(prompt(input())).resolves.toBeNull();
+        expect(result).toBeNull();
     });
 
     it('does not open a second dialog while one is open', async () => {
-        let close: ((result: { id: string }) => void) | undefined;
-        dialogMocks.open.mockReturnValue(
-            new Promise((resolveOpen) => {
-                close = resolveOpen;
-            })
+        let close: ((result: DialogResult) => void) | undefined;
+        const dialogs = createDialogApi(
+            () =>
+                new Promise((resolveOpen) => {
+                    close = resolveOpen;
+                })
         );
-        const prompt = await createResourcePropertiesDialog();
+        const prompt = await createResourcePropertiesDialog(dialogs);
 
         const first = prompt(input());
         await expect(prompt(input())).resolves.toBeNull();
         close?.({ id: 'cancel' });
         await first;
 
-        expect(dialogMocks.open).toHaveBeenCalledOnce();
+        expect(dialogs.open).toHaveBeenCalledOnce();
     });
 });

@@ -1,13 +1,25 @@
 import { vi } from 'vitest';
 
+import { ContentScriptType } from 'api/types';
 import { RESOLVE_VIEWER_TASKS_COMMAND } from './contentScripts/editor/contentScript';
 import type { TaskContext } from './types';
-import { getViewerTaskContext, receiveViewerMessage } from './viewerContextMenu';
+import { getViewerTaskContext, registerViewerContentScript } from './viewerContextMenu';
+import { VIEWER_CONTENT_SCRIPT_ID } from './viewerTasks';
 
-const apiMocks = vi.hoisted(() => ({ execute: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({
+    execute: vi.fn(),
+    onMessage: vi.fn(),
+    register: vi.fn(),
+}));
 
 vi.mock('api', () => ({
-    default: { commands: { execute: apiMocks.execute } },
+    default: {
+        commands: { execute: apiMocks.execute },
+        contentScripts: {
+            onMessage: apiMocks.onMessage,
+            register: apiMocks.register,
+        },
+    },
 }));
 
 vi.mock('./logger', () => ({
@@ -29,14 +41,27 @@ const taskContext: TaskContext = {
     uncheckedCount: 1,
 };
 let clock = Date.now();
+let sendViewerMessage: (message: unknown) => void = () => {
+    throw new Error('Viewer message handler was not registered');
+};
 
-describe('getViewerTaskContext', () => {
+describe('viewerContextMenu', () => {
     beforeEach(async () => {
         vi.useFakeTimers();
         clock += 10_000;
         vi.setSystemTime(new Date(clock));
         execute.mockReset();
         execute.mockResolvedValue(taskContext);
+        apiMocks.onMessage.mockReset();
+        apiMocks.onMessage.mockImplementation((_id: string, callback: (message: unknown) => void) => {
+            sendViewerMessage = callback;
+            return Promise.resolve();
+        });
+        apiMocks.register.mockReset();
+        apiMocks.register.mockResolvedValue(undefined);
+
+        await registerViewerContentScript();
+
         // Drain any message a previous test left behind.
         vi.advanceTimersByTime(1000);
         const drained = getViewerTaskContext(Date.now());
@@ -49,8 +74,17 @@ describe('getViewerTaskContext', () => {
         vi.useRealTimers();
     });
 
+    it('registers the viewer content script and message handler', () => {
+        expect(apiMocks.onMessage).toHaveBeenCalledWith(VIEWER_CONTENT_SCRIPT_ID, expect.any(Function));
+        expect(apiMocks.register).toHaveBeenCalledWith(
+            ContentScriptType.MarkdownItPlugin,
+            VIEWER_CONTENT_SCRIPT_ID,
+            './contentScripts/viewer/viewerContentScript.js'
+        );
+    });
+
     it('resolves tasks from a message that arrived before the menu', async () => {
-        receiveViewerMessage({ tasks, clickedAt: Date.now() });
+        sendViewerMessage({ tasks, clickedAt: Date.now() });
 
         await expect(getViewerTaskContext(Date.now())).resolves.toEqual(taskContext);
         expect(execute).toHaveBeenCalledWith('editor.execCommand', {
@@ -63,34 +97,34 @@ describe('getViewerTaskContext', () => {
         const clickedAt = Date.now();
         const result = getViewerTaskContext(clickedAt);
         await vi.advanceTimersByTimeAsync(50);
-        receiveViewerMessage({ tasks, clickedAt });
+        sendViewerMessage({ tasks, clickedAt });
 
         await expect(result).resolves.toEqual(taskContext);
     });
 
     it('returns null when the editor cannot resolve the tasks', async () => {
         execute.mockResolvedValue(null);
-        receiveViewerMessage({ tasks, clickedAt: Date.now() });
+        sendViewerMessage({ tasks, clickedAt: Date.now() });
 
         await expect(getViewerTaskContext(Date.now())).resolves.toBeNull();
     });
 
     it('returns null when the editor command fails', async () => {
         execute.mockRejectedValue(new Error('No editor'));
-        receiveViewerMessage({ tasks, clickedAt: Date.now() });
+        sendViewerMessage({ tasks, clickedAt: Date.now() });
 
         await expect(getViewerTaskContext(Date.now())).resolves.toBeNull();
     });
 
     it('does not touch the editor for a right-click without selected tasks', async () => {
-        receiveViewerMessage({ tasks: null, clickedAt: Date.now() });
+        sendViewerMessage({ tasks: null, clickedAt: Date.now() });
 
         await expect(getViewerTaskContext(Date.now())).resolves.toBeNull();
         expect(execute).not.toHaveBeenCalled();
     });
 
     it('ignores invalid task lists', async () => {
-        receiveViewerMessage({ tasks: [{ line: -1, checked: false }], clickedAt: Date.now() });
+        sendViewerMessage({ tasks: [{ line: -1, checked: false }], clickedAt: Date.now() });
 
         await expect(getViewerTaskContext(Date.now())).resolves.toBeNull();
         expect(execute).not.toHaveBeenCalled();
@@ -105,7 +139,7 @@ describe('getViewerTaskContext', () => {
     });
 
     it('ignores a message too old to belong to this menu', async () => {
-        receiveViewerMessage({ tasks, clickedAt: Date.now() });
+        sendViewerMessage({ tasks, clickedAt: Date.now() });
         vi.advanceTimersByTime(1000);
 
         const result = getViewerTaskContext(Date.now());
@@ -116,7 +150,7 @@ describe('getViewerTaskContext', () => {
     });
 
     it('uses each message for one menu only', async () => {
-        receiveViewerMessage({ tasks, clickedAt: Date.now() });
+        sendViewerMessage({ tasks, clickedAt: Date.now() });
         await getViewerTaskContext(Date.now());
         execute.mockClear();
 
@@ -133,7 +167,7 @@ describe('getViewerTaskContext', () => {
         await vi.advanceTimersByTimeAsync(301);
         await expect(first).resolves.toBeNull();
 
-        receiveViewerMessage({ tasks, clickedAt });
+        sendViewerMessage({ tasks, clickedAt });
         const second = getViewerTaskContext(Date.now());
         await vi.advanceTimersByTimeAsync(301);
 
@@ -147,7 +181,7 @@ describe('getViewerTaskContext', () => {
         const clickedAt = Date.now();
         const second = getViewerTaskContext(clickedAt);
 
-        receiveViewerMessage({ tasks, clickedAt });
+        sendViewerMessage({ tasks, clickedAt });
 
         await expect(first).resolves.toBeNull();
         await expect(second).resolves.toEqual(taskContext);
@@ -157,8 +191,8 @@ describe('getViewerTaskContext', () => {
         const olderClickAt = Date.now();
         vi.advanceTimersByTime(10);
         const newerClickAt = Date.now();
-        receiveViewerMessage({ tasks: null, clickedAt: newerClickAt });
-        receiveViewerMessage({ tasks, clickedAt: olderClickAt });
+        sendViewerMessage({ tasks: null, clickedAt: newerClickAt });
+        sendViewerMessage({ tasks, clickedAt: olderClickAt });
 
         await expect(getViewerTaskContext(Date.now())).resolves.toBeNull();
         expect(execute).not.toHaveBeenCalled();

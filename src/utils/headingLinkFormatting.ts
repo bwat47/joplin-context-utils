@@ -18,7 +18,7 @@
 
 // Backslashes, brackets: required by Markdown syntax.
 // HTML chars (<, >, &): prevents Joplin from rendering HTML tags in link text.
-export function escapeLinkText(text: string): string {
+function escapeLinkText(text: string): string {
     return text
         .replace(/\\/g, '\\\\')
         .replace(/&/g, '\\&')

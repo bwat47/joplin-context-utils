@@ -42,7 +42,7 @@ interface CompiledLinkTitleRule {
  * Sanitizes a title for use in markdown link text.
  * Removes square brackets and collapses line breaks which would break markdown link syntax.
  */
-export function sanitizeLinkTitle(title: string): string {
+function sanitizeLinkTitle(title: string): string {
     return title
         .replace(/[\r\n]+/g, ' ')
         .replace(/\s{2,}/g, ' ')
@@ -121,7 +121,7 @@ let rulesCache: { raw: string; compiled: CompiledLinkTitleRule[] } | null = null
  * @param json - Raw JSON string (a JSON array of {@link LinkTitleRule})
  * @returns Compiled rules in declaration order (may be empty)
  */
-export function parseLinkTitleRules(json: string): CompiledLinkTitleRule[] {
+function parseLinkTitleRules(json: string): CompiledLinkTitleRule[] {
     if (rulesCache && rulesCache.raw === json) {
         return rulesCache.compiled;
     }
@@ -194,7 +194,7 @@ function applyTitleTemplate(template: string, match: RegExpExecArray): string {
  * Applies the compiled rules to a URL, returning the title from the first rule
  * that matches, or null if none match.
  */
-export function applyLinkTitleRules(url: string, rules: CompiledLinkTitleRule[]): string | null {
+function applyLinkTitleRules(url: string, rules: CompiledLinkTitleRule[]): string | null {
     for (const rule of rules) {
         // Cached regexes may carry lastIndex state from a prior URL when the
         // user supplied a g/y flag; reset so each URL is matched from the start.
@@ -254,7 +254,7 @@ export function buildTitleAttributeToken(existingToken: string, title: string): 
  * Extracts the domain name from a URL for use as a fallback title.
  * @example "https://www.example.com/path" → "example.com"
  */
-export function extractDomain(url: string): string {
+function extractDomain(url: string): string {
     try {
         const hostname = new URL(url).hostname;
         // Remove 'www.' prefix if present

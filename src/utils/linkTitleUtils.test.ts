@@ -1,33 +1,17 @@
 import { vi } from 'vitest';
 
+import { getDefaultSettings } from '../settings';
 import { LinkType } from '../types';
 import {
-    applyLinkTitleRules,
     buildTitleAttributeToken,
     escapeMarkdownLinkText,
-    extractDomain,
     fetchLinkTitle,
     getFetchLinkTitlesMenuLabel,
     isFetchableLink,
-    parseLinkTitleRules,
-    sanitizeLinkTitle,
 } from './linkTitleUtils';
 
 const mockFetch = vi.fn();
-
-// Mirrors the seeded `linkTitleRules` default value in src/settings.ts.
-const DEFAULT_JIRA_RULES = JSON.stringify([
-    {
-        pattern: '^https?://(?:[a-z0-9-]+\\.)*atlassian\\.net/(?:browse|issues)/([A-Z][A-Z0-9]+-\\d+)',
-        title: '$1',
-        flags: 'i',
-    },
-    {
-        pattern: '^https?://(?:[a-z0-9-]+\\.)*atlassian\\.net/issues.*[?&]selectedIssue=([A-Za-z][A-Za-z0-9]+-\\d+)',
-        title: '$1',
-        flags: 'i',
-    },
-]);
+const DEFAULT_JIRA_RULES = getDefaultSettings().linkTitleRules;
 
 function createJsonResponse(ok: boolean, data: unknown): Response {
     return {
@@ -49,16 +33,6 @@ describe('linkTitleUtils', () => {
         global.fetch = mockFetch;
     });
 
-    describe('sanitizeLinkTitle', () => {
-        it('removes square brackets from titles', () => {
-            expect(sanitizeLinkTitle('Joplin [Docs]')).toBe('Joplin Docs');
-        });
-
-        it('replaces line breaks with spaces', () => {
-            expect(sanitizeLinkTitle('Joplin\nDocs\r\nGuide')).toBe('Joplin Docs Guide');
-        });
-    });
-
     describe('escapeMarkdownLinkText', () => {
         it('escapes pipes used in markdown tables', () => {
             expect(escapeMarkdownLinkText('Docs | API')).toBe('Docs \\| API');
@@ -66,12 +40,6 @@ describe('linkTitleUtils', () => {
 
         it('escapes backslashes so literal backslashes survive markdown parsing', () => {
             expect(escapeMarkdownLinkText('Path\\To\\Docs')).toBe('Path\\\\To\\\\Docs');
-        });
-    });
-
-    describe('extractDomain', () => {
-        it('extracts domain without www prefix', () => {
-            expect(extractDomain('https://www.joplinapp.org/path')).toBe('joplinapp.org');
         });
     });
 
@@ -102,14 +70,14 @@ describe('linkTitleUtils', () => {
     });
 
     describe('fetchLinkTitle', () => {
-        it('uses linkpreview.net when an API key is present', async () => {
-            mockFetch.mockResolvedValueOnce(createJsonResponse(true, { title: 'Docs [API]\nGuide' }));
+        it('uses linkpreview.net when an API key is present and sanitizes the title', async () => {
+            mockFetch.mockResolvedValueOnce(createJsonResponse(true, { title: 'Docs [API]\nGuide\r\n  Home' }));
 
             const result = await fetchLinkTitle('https://example.com/docs', {
                 linkPreviewApiKey: 'test-key',
             });
 
-            expect(result).toEqual({ title: 'Docs API Guide', isFallback: false });
+            expect(result).toEqual({ title: 'Docs API Guide Home', isFallback: false });
             expect(mockFetch).toHaveBeenCalledTimes(1);
             expect(mockFetch).toHaveBeenCalledWith(
                 'https://api.linkpreview.net/?q=https%3A%2F%2Fexample.com%2Fdocs',
@@ -159,7 +127,7 @@ describe('linkTitleUtils', () => {
             expect(mockFetch).toHaveBeenCalledTimes(2);
         });
 
-        it('falls back to the domain when both provider and direct fetch fail', async () => {
+        it('falls back to the domain without www when both provider and direct fetch fail', async () => {
             mockFetch
                 .mockRejectedValueOnce(new Error('provider failed'))
                 .mockRejectedValueOnce(new Error('direct failed'));
@@ -228,6 +196,78 @@ describe('linkTitleUtils', () => {
             expect(mockFetch).not.toHaveBeenCalled();
         });
 
+        it('substitutes numbered capture groups and the whole match in custom rules', async () => {
+            const groupRules = JSON.stringify([{ pattern: 'id=(\\d+)-(\\w+)', title: '$2 ($1)' }]);
+            await expect(fetchLinkTitle('https://x.com/?id=42-abc', { linkTitleRules: groupRules })).resolves.toEqual({
+                title: 'abc (42)',
+                isFallback: false,
+            });
+
+            const wholeMatchRules = JSON.stringify([{ pattern: 'PROJ-\\d+', title: '$&' }]);
+            await expect(fetchLinkTitle('https://x.com/PROJ-7', { linkTitleRules: wholeMatchRules })).resolves.toEqual({
+                title: 'PROJ-7',
+                isFallback: false,
+            });
+            expect(mockFetch).not.toHaveBeenCalled();
+        });
+
+        it('uses the first matching rule in declaration order', async () => {
+            const rules = JSON.stringify([
+                { pattern: 'example\\.com', title: 'first' },
+                { pattern: 'example', title: 'second' },
+            ]);
+
+            await expect(fetchLinkTitle('https://example.com', { linkTitleRules: rules })).resolves.toEqual({
+                title: 'first',
+                isFallback: false,
+            });
+        });
+
+        it('skips a rule whose template resolves to an empty title', async () => {
+            const rules = JSON.stringify([
+                { pattern: 'example\\.com(/empty)?', title: '$1' },
+                { pattern: 'example', title: 'fallback' },
+            ]);
+
+            await expect(fetchLinkTitle('https://example.com', { linkTitleRules: rules })).resolves.toEqual({
+                title: 'fallback',
+                isFallback: false,
+            });
+        });
+
+        it('matches consistently across URLs for a cached rule with the g flag', async () => {
+            const rules = JSON.stringify([{ pattern: 'id=(\\d+)', title: '$1', flags: 'g' }]);
+
+            await expect(fetchLinkTitle('https://x.com/?id=1', { linkTitleRules: rules })).resolves.toEqual({
+                title: '1',
+                isFallback: false,
+            });
+            await expect(fetchLinkTitle('https://x.com/?id=2', { linkTitleRules: rules })).resolves.toEqual({
+                title: '2',
+                isFallback: false,
+            });
+            await expect(fetchLinkTitle('https://x.com/?id=3', { linkTitleRules: rules })).resolves.toEqual({
+                title: '3',
+                isFallback: false,
+            });
+            expect(mockFetch).not.toHaveBeenCalled();
+        });
+
+        it('skips malformed rule entries and invalid regexes while keeping valid ones', async () => {
+            const rules = JSON.stringify([
+                { pattern: 123, title: 'bad pattern type' },
+                { title: 'missing pattern' },
+                { pattern: '(', title: 'broken regex' },
+                { pattern: 'example', title: 'ok' },
+            ]);
+
+            await expect(fetchLinkTitle('https://example.com', { linkTitleRules: rules })).resolves.toEqual({
+                title: 'ok',
+                isFallback: false,
+            });
+            expect(mockFetch).not.toHaveBeenCalled();
+        });
+
         it('falls through to fetching when no rule matches', async () => {
             mockFetch.mockResolvedValueOnce(
                 createTextResponse(true, '<html><head><title>Direct Title</title></head><body></body></html>')
@@ -241,103 +281,19 @@ describe('linkTitleUtils', () => {
             expect(mockFetch).toHaveBeenCalledTimes(1);
         });
 
-        it('ignores invalid rule JSON and proceeds with fetching', async () => {
-            mockFetch.mockResolvedValueOnce(
-                createTextResponse(true, '<html><head><title>Direct Title</title></head><body></body></html>')
-            );
+        it.each(['', '   ', 'not json', '{"pattern":"x","title":"y"}'])(
+            'ignores invalid or blank rule config %j and proceeds with fetching',
+            async (linkTitleRules) => {
+                mockFetch.mockResolvedValueOnce(
+                    createTextResponse(true, '<html><head><title>Direct Title</title></head><body></body></html>')
+                );
 
-            const result = await fetchLinkTitle('https://example.com/docs', {
-                linkTitleRules: 'not json',
-            });
+                const result = await fetchLinkTitle('https://example.com/docs', { linkTitleRules });
 
-            expect(result).toEqual({ title: 'Direct Title', isFallback: false });
-            expect(mockFetch).toHaveBeenCalledTimes(1);
-        });
-    });
-
-    describe('parseLinkTitleRules', () => {
-        it('returns an empty array for blank input', () => {
-            expect(parseLinkTitleRules('')).toEqual([]);
-            expect(parseLinkTitleRules('   ')).toEqual([]);
-        });
-
-        it('returns an empty array for invalid JSON', () => {
-            expect(parseLinkTitleRules('{not json')).toEqual([]);
-        });
-
-        it('returns an empty array when the JSON is not an array', () => {
-            expect(parseLinkTitleRules('{"pattern":"x","title":"y"}')).toEqual([]);
-        });
-
-        it('skips entries missing string pattern/title', () => {
-            const rules = parseLinkTitleRules(
-                JSON.stringify([
-                    { pattern: 'good', title: '$&' },
-                    { pattern: 123, title: 'x' },
-                    { title: 'no pattern' },
-                ])
-            );
-            expect(rules).toHaveLength(1);
-        });
-
-        it('skips entries with an invalid regex but keeps valid ones', () => {
-            const rules = parseLinkTitleRules(
-                JSON.stringify([
-                    { pattern: '(', title: 'broken' },
-                    { pattern: 'example', title: 'ok' },
-                ])
-            );
-            expect(rules).toHaveLength(1);
-            expect(applyLinkTitleRules('https://example.com', rules)).toBe('ok');
-        });
-    });
-
-    describe('applyLinkTitleRules', () => {
-        it('substitutes numbered capture groups and the whole match', () => {
-            const rules = parseLinkTitleRules(JSON.stringify([{ pattern: 'id=(\\d+)-(\\w+)', title: '$2 ($1)' }]));
-            expect(applyLinkTitleRules('https://x.com/?id=42-abc', rules)).toBe('abc (42)');
-
-            const wholeMatch = parseLinkTitleRules(JSON.stringify([{ pattern: 'PROJ-\\d+', title: '$&' }]));
-            expect(applyLinkTitleRules('https://x.com/PROJ-7', wholeMatch)).toBe('PROJ-7');
-        });
-
-        it('returns the first matching rule in declaration order', () => {
-            const rules = parseLinkTitleRules(
-                JSON.stringify([
-                    { pattern: 'example\\.com', title: 'first' },
-                    { pattern: 'example', title: 'second' },
-                ])
-            );
-            expect(applyLinkTitleRules('https://example.com', rules)).toBe('first');
-        });
-
-        it('skips a rule whose template resolves to an empty title', () => {
-            const rules = parseLinkTitleRules(
-                JSON.stringify([
-                    { pattern: 'example\\.com(/empty)?', title: '$1' },
-                    { pattern: 'example', title: 'fallback' },
-                ])
-            );
-            expect(applyLinkTitleRules('https://example.com', rules)).toBe('fallback');
-        });
-
-        it('returns null when nothing matches', () => {
-            const rules = parseLinkTitleRules(JSON.stringify([{ pattern: 'nope', title: 'x' }]));
-            expect(applyLinkTitleRules('https://example.com', rules)).toBeNull();
-        });
-
-        it('matches consistently across URLs for a cached rule with the g flag', () => {
-            // Cached compiled rules are reused across calls; a g-flagged regex
-            // carries lastIndex state, so applyLinkTitleRules must reset it.
-            const rulesJson = JSON.stringify([{ pattern: 'id=(\\d+)', title: '$1', flags: 'g' }]);
-            const rules = parseLinkTitleRules(rulesJson);
-            // Same cached instance is returned on repeated parses.
-            expect(parseLinkTitleRules(rulesJson)).toBe(rules);
-
-            expect(applyLinkTitleRules('https://x.com/?id=1', rules)).toBe('1');
-            expect(applyLinkTitleRules('https://x.com/?id=2', rules)).toBe('2');
-            expect(applyLinkTitleRules('https://x.com/?id=3', rules)).toBe('3');
-        });
+                expect(result).toEqual({ title: 'Direct Title', isFallback: false });
+                expect(mockFetch).toHaveBeenCalledTimes(1);
+            }
+        );
     });
 
     describe('isFetchableLink', () => {

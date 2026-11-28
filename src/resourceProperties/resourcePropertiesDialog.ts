@@ -4,8 +4,18 @@
  */
 
 import joplin from 'api';
+import type { ButtonSpec, DialogResult, ViewHandle } from 'api/types';
 import { logger } from '../logger';
 import { formatFileSize, getResourceDisplayName, type ReferencingNote, type ResourceProperties } from './resourceData';
+
+/** The subset of Joplin's dialog API needed by the Resource Properties dialog. */
+interface JoplinDialogApi {
+    create(id: string): Promise<ViewHandle>;
+    setButtons(handle: ViewHandle, buttons: ButtonSpec[]): Promise<unknown>;
+    addScript(handle: ViewHandle, scriptPath: string): Promise<void>;
+    setHtml(handle: ViewHandle, html: string): Promise<unknown>;
+    open(handle: ViewHandle): Promise<DialogResult>;
+}
 
 const DIALOG_ID = 'contextUtilsResourcePropertiesDialog';
 const DIALOG_SCRIPT = './resourceProperties/webview/resourcePropertiesDialog.js';
@@ -77,7 +87,7 @@ function renderReferencingNotes(notes: ReferencingNote[]): string {
 }
 
 /** Builds the dialog form. All resource and note values are HTML-escaped. */
-export function buildResourcePropertiesDialogHtml(input: ResourcePropertiesDialogInput): string {
+function buildResourcePropertiesDialogHtml(input: ResourcePropertiesDialogInput): string {
     const { resource, referencingNotes } = input;
     const checked = input.updateLinkLabelByDefault ? ' checked' : '';
     // Sits in the value column, under the name input.
@@ -115,7 +125,7 @@ export function buildResourcePropertiesDialogHtml(input: ResourcePropertiesDialo
  * Browsers omit unchecked checkboxes from form data, so an absent checkbox means `false`.
  * Returns null when the form data is missing.
  */
-export function parseResourcePropertiesFormData(formData: unknown): ResourcePropertiesDialogResult | null {
+function parseResourcePropertiesFormData(formData: unknown): ResourcePropertiesDialogResult | null {
     const form = (formData as Record<string, unknown> | undefined)?.[FORM_NAME];
     if (!form || typeof form !== 'object') {
         logger.warn('Resource properties dialog returned no form data');
@@ -134,8 +144,9 @@ export function parseResourcePropertiesFormData(formData: unknown): ResourceProp
  * Creates the Resource Properties dialog and returns a prompt that opens it.
  * Must be called once, during plugin startup.
  */
-export async function createResourcePropertiesDialog(): Promise<ResourcePropertiesPrompt> {
-    const dialogs = joplin.views.dialogs;
+export async function createResourcePropertiesDialog(
+    dialogs: JoplinDialogApi = joplin.views.dialogs
+): Promise<ResourcePropertiesPrompt> {
     const handle = await dialogs.create(DIALOG_ID);
     await dialogs.setButtons(handle, [
         { id: BUTTON_IDS.SAVE, title: 'Save' },

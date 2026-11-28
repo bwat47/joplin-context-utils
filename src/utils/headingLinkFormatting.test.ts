@@ -1,23 +1,15 @@
-import { escapeLinkText, formatExternalHeadingLink, formatInternalHeadingLink } from './headingLinkFormatting';
+import { formatExternalHeadingLink, formatInternalHeadingLink } from './headingLinkFormatting';
 
 describe('headingLinkFormatting', () => {
-    describe('escapeLinkText', () => {
-        it('escapes markdown and HTML-sensitive characters', () => {
-            expect(escapeLinkText('a [b] <c> & d \\e')).toBe('a \\[b\\] \\<c\\> \\& d \\\\e');
-        });
-
-        it('leaves plain text untouched', () => {
-            expect(escapeLinkText('Plain Heading')).toBe('Plain Heading');
-        });
-    });
-
     describe('formatInternalHeadingLink', () => {
         it('formats an internal anchor link', () => {
             expect(formatInternalHeadingLink('Introduction', 'introduction')).toBe('[Introduction](#introduction)');
         });
 
-        it('escapes the link text', () => {
-            expect(formatInternalHeadingLink('Notes [draft]', 'notes-draft')).toBe('[Notes \\[draft\\]](#notes-draft)');
+        it('escapes markdown and HTML-sensitive characters in the link text', () => {
+            expect(formatInternalHeadingLink('a [b] <c> & d \\e', 'anchor')).toBe(
+                '[a \\[b\\] \\<c\\> \\& d \\\\e](#anchor)'
+            );
         });
     });
 
@@ -29,8 +21,8 @@ describe('headingLinkFormatting', () => {
         });
 
         it('escapes both heading text and note title', () => {
-            expect(formatExternalHeadingLink('A [x]', 'Note <b>', 'id1', 'a-x')).toBe(
-                '[A \\[x\\] @ Note \\<b\\>](:/id1#a-x)'
+            expect(formatExternalHeadingLink('A [x] & \\y', 'Note <b>', 'id1', 'a-x')).toBe(
+                '[A \\[x\\] \\& \\\\y @ Note \\<b\\>](:/id1#a-x)'
             );
         });
     });

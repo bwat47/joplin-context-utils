@@ -88,7 +88,7 @@ type ListItem = {
  *
  * @returns The parsed marker, or null if `text` does not start with a list item
  */
-export function parseListItem(text: string): ListItem | null {
+function parseListItem(text: string): ListItem | null {
     const match = LIST_ITEM_REGEX.exec(text);
     if (!match) {
         return null;
@@ -131,7 +131,7 @@ const LIST_NODE_NAMES = new Set(['BulletList', 'OrderedList']);
  * stripDuplicateListMarker('- [ ] ', '- [x] foo') // 'foo'
  * stripDuplicateListMarker('- foo ', '- bar')     // '- bar'
  */
-export function stripDuplicateListMarker(linePrefix: string, pastedText: string): string {
+function stripDuplicateListMarker(linePrefix: string, pastedText: string): string {
     const prefixMatch = LIST_PREFIX_ONLY_REGEX.exec(linePrefix);
     if (!prefixMatch) {
         return pastedText;
@@ -189,7 +189,7 @@ function createContinuationCheck(
  * // -> '2. a\n3. b\n   1. child\n4. c'
  * ```
  */
-export function getListRenumberChanges(
+function getListRenumberChanges(
     doc: Text,
     firstLineNumber: number,
     linePrefix: string,
@@ -531,7 +531,7 @@ function convertItemMarker(
  * // -> '   1. a\n      - child\n   2. b'
  * ```
  */
-export function getPastedLineChanges(
+function getPastedLineChanges(
     doc: Text,
     pasteFrom: number,
     pastedText: string,
