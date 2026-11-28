@@ -13,7 +13,7 @@
  */
 
 import { syntaxTree } from '@codemirror/language';
-import type { EditorView } from '@codemirror/view';
+import type { EditorState } from '@codemirror/state';
 import uslug from '@joplin/fork-uslug';
 import type { SyntaxNode } from '@lezer/common';
 
@@ -167,13 +167,13 @@ function createUniqueAnchor(text: string, fallback: string, counts: Map<string, 
  * normalized text and unique anchor. Walks every heading in the document first
  * so duplicate-slug suffixes match what Joplin renders.
  *
- * @param view - CodeMirror 6 EditorView instance
+ * @param state - CodeMirror editor state
  * @param pos - Cursor position to check
  * @returns The heading text and anchor, or null if the position is not on a heading.
  */
-export function getHeadingAtPosition(view: EditorView, pos: number): { text: string; anchor: string } | null {
-    const tree = syntaxTree(view.state);
-    const doc = view.state.doc.toString();
+export function getHeadingAtPosition(state: EditorState, pos: number): { text: string; anchor: string } | null {
+    const tree = syntaxTree(state);
+    const doc = state.doc.toString();
     const anchorCounts = new Map<string, number>();
 
     let match: { text: string; anchor: string } | null = null;

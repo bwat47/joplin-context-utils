@@ -1,6 +1,5 @@
 import { markdown } from '@codemirror/lang-markdown';
 import { EditorState } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
 import { GFM, type InlineContext, type MarkdownConfig } from '@lezer/markdown';
 
 import { getHeadingAtPosition } from './headingExtraction';
@@ -58,8 +57,8 @@ const inlineMathConfig: MarkdownConfig = {
     ],
 };
 
-const createView = (doc: string) => {
-    const state = EditorState.create({
+const createState = (doc: string) => {
+    return EditorState.create({
         doc,
         extensions: [
             markdown({
@@ -67,14 +66,13 @@ const createView = (doc: string) => {
             }),
         ],
     });
-    return { state } as EditorView;
 };
 
 // Returns the heading detected when the cursor sits inside the line containing `needle`
 const headingAt = (doc: string, needle: string) => {
-    const view = createView(doc);
+    const state = createState(doc);
     const pos = doc.indexOf(needle) + 1;
-    return getHeadingAtPosition(view, pos);
+    return getHeadingAtPosition(state, pos);
 };
 
 describe('headingExtraction', () => {
@@ -98,15 +96,15 @@ describe('headingExtraction', () => {
 
     it('suffixes duplicate headings in document order', () => {
         const doc = '# Intro\n\n# Intro\n\n# Intro';
-        const view = createView(doc);
+        const state = createState(doc);
 
         const firstPos = doc.indexOf('# Intro') + 1;
         const secondPos = doc.indexOf('# Intro', firstPos + 1) + 1;
         const thirdPos = doc.indexOf('# Intro', secondPos + 1) + 1;
 
-        expect(getHeadingAtPosition(view, firstPos)?.anchor).toBe('intro');
-        expect(getHeadingAtPosition(view, secondPos)?.anchor).toBe('intro-2');
-        expect(getHeadingAtPosition(view, thirdPos)?.anchor).toBe('intro-3');
+        expect(getHeadingAtPosition(state, firstPos)?.anchor).toBe('intro');
+        expect(getHeadingAtPosition(state, secondPos)?.anchor).toBe('intro-2');
+        expect(getHeadingAtPosition(state, thirdPos)?.anchor).toBe('intro-3');
     });
 
     it('includes inline code text in the heading text and anchor', () => {
@@ -185,14 +183,14 @@ describe('headingExtraction', () => {
 
     it('returns null when the cursor is not on a heading', () => {
         const doc = '# Heading\n\nSome paragraph text';
-        const view = createView(doc);
+        const state = createState(doc);
         const pos = doc.indexOf('paragraph');
-        expect(getHeadingAtPosition(view, pos)).toBeNull();
+        expect(getHeadingAtPosition(state, pos)).toBeNull();
     });
 
     it('returns null for an empty heading (no text)', () => {
         const doc = '#';
-        const view = createView(doc);
-        expect(getHeadingAtPosition(view, 1)).toBeNull();
+        const state = createState(doc);
+        expect(getHeadingAtPosition(state, 1)).toBeNull();
     });
 });

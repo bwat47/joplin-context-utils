@@ -1,7 +1,6 @@
 import { markdown } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
 
 import { LinkType } from '../../types';
@@ -16,17 +15,15 @@ import {
     parseInlineCode,
 } from './parsingUtils';
 
-const createView = (doc: string) => {
-    const state = EditorState.create({
+const createState = (doc: string) => {
+    return EditorState.create({
         doc,
         extensions: [markdown()],
     });
-    // Mock EditorView since we only need state
-    return { state } as EditorView;
 };
 
-const extractFromFirstLink = <T>(doc: string, extractor: (node: SyntaxNode, view: EditorView) => T): T | null => {
-    const { state } = createView(doc);
+const extractFromFirstLink = <T>(doc: string, extractor: (node: SyntaxNode, state: EditorState) => T): T | null => {
+    const state = createState(doc);
     const tree = syntaxTree(state);
     let foundLink = false;
     let extracted: T | null = null;
@@ -35,7 +32,7 @@ const extractFromFirstLink = <T>(doc: string, extractor: (node: SyntaxNode, view
         enter: (node) => {
             if (!foundLink && node.name === 'Link') {
                 foundLink = true;
-                extracted = extractor(node.node, { state } as EditorView);
+                extracted = extractor(node.node, state);
             }
         },
     });
@@ -266,44 +263,36 @@ describe('parsingUtils', () => {
                     expectedUrl: 'https://first.com',
                 },
             ])('$name', ({ text, label, expectedUrl }) => {
-                const { state } = createView(text);
-                const url = findReferenceDefinition({ state } as EditorView, label);
+                const state = createState(text);
+                const url = findReferenceDefinition(state, label);
 
                 expect(url).toBe(expectedUrl);
             });
 
             it('should match labels case-insensitively', () => {
                 const text = '[upper]: https://example.com/case-insensitive';
-                const { state } = createView(text);
+                const state = createState(text);
 
                 // All of these should match the [upper] definition
-                expect(findReferenceDefinition({ state } as EditorView, '[upper]')).toBe(
-                    'https://example.com/case-insensitive'
-                );
-                expect(findReferenceDefinition({ state } as EditorView, '[UPPER]')).toBe(
-                    'https://example.com/case-insensitive'
-                );
-                expect(findReferenceDefinition({ state } as EditorView, '[UpPeR]')).toBe(
-                    'https://example.com/case-insensitive'
-                );
-                expect(findReferenceDefinition({ state } as EditorView, '[Upper]')).toBe(
-                    'https://example.com/case-insensitive'
-                );
+                expect(findReferenceDefinition(state, '[upper]')).toBe('https://example.com/case-insensitive');
+                expect(findReferenceDefinition(state, '[UPPER]')).toBe('https://example.com/case-insensitive');
+                expect(findReferenceDefinition(state, '[UpPeR]')).toBe('https://example.com/case-insensitive');
+                expect(findReferenceDefinition(state, '[Upper]')).toBe('https://example.com/case-insensitive');
             });
 
             it('should find definition for shortcut reference link', () => {
                 const text = '[Google]\n\n[Google]: https://google.com';
-                const { state } = createView(text);
+                const state = createState(text);
                 // For shortcut links [foo], the label is the link text itself
-                const url = findReferenceDefinition({ state } as EditorView, '[Google]');
+                const url = findReferenceDefinition(state, '[Google]');
                 expect(url).toBe('https://google.com');
             });
 
             it('should find definition for collapsed reference link', () => {
                 const text = '[Google][]\n\n[Google]: https://google.com';
-                const { state } = createView(text);
+                const state = createState(text);
                 // For collapsed links [foo][], the label should be the link text
-                const url = findReferenceDefinition({ state } as EditorView, '[Google]');
+                const url = findReferenceDefinition(state, '[Google]');
                 expect(url).toBe('https://google.com');
             });
         });
@@ -311,33 +300,33 @@ describe('parsingUtils', () => {
         describe('findFootnoteDefinition', () => {
             it('should find footnote definition', () => {
                 const text = 'Some text[^1] here.\n\n[^1]: This is the footnote.';
-                const { state } = createView(text);
-                const pos = findFootnoteDefinition({ state } as EditorView, '1');
+                const state = createState(text);
+                const pos = findFootnoteDefinition(state, '1');
                 expect(pos).toBe(text.indexOf('[^1]:'));
             });
 
             it('should return null if definition not found', () => {
                 const text = 'Some text[^1] here.\n\nNo definition.';
-                const { state } = createView(text);
-                const pos = findFootnoteDefinition({ state } as EditorView, '1');
+                const state = createState(text);
+                const pos = findFootnoteDefinition(state, '1');
                 expect(pos).toBeNull();
             });
 
             it('should match labels case-insensitively', () => {
                 const text = 'Reference[^Note] here.\n\n[^note]: Definition text.';
-                const { state } = createView(text);
+                const state = createState(text);
 
                 // All case variations should find the same definition
-                expect(findFootnoteDefinition({ state } as EditorView, 'Note')).toBe(text.indexOf('[^note]:'));
-                expect(findFootnoteDefinition({ state } as EditorView, 'NOTE')).toBe(text.indexOf('[^note]:'));
-                expect(findFootnoteDefinition({ state } as EditorView, 'note')).toBe(text.indexOf('[^note]:'));
-                expect(findFootnoteDefinition({ state } as EditorView, 'NoTe')).toBe(text.indexOf('[^note]:'));
+                expect(findFootnoteDefinition(state, 'Note')).toBe(text.indexOf('[^note]:'));
+                expect(findFootnoteDefinition(state, 'NOTE')).toBe(text.indexOf('[^note]:'));
+                expect(findFootnoteDefinition(state, 'note')).toBe(text.indexOf('[^note]:'));
+                expect(findFootnoteDefinition(state, 'NoTe')).toBe(text.indexOf('[^note]:'));
             });
 
             it('should handle footnotes with complex labels', () => {
                 const text = 'Text[^my-note-1] here.\n\n[^my-note-1]: Complex label footnote.';
-                const { state } = createView(text);
-                const pos = findFootnoteDefinition({ state } as EditorView, 'my-note-1');
+                const state = createState(text);
+                const pos = findFootnoteDefinition(state, 'my-note-1');
                 expect(pos).toBe(text.indexOf('[^my-note-1]:'));
             });
 
@@ -348,16 +337,16 @@ describe('parsingUtils', () => {
                     '[^1]: This is inside a code block\n' +
                     '```\n\n' +
                     '[^1]: This is the real footnote definition.';
-                const { state } = createView(text);
-                const pos = findFootnoteDefinition({ state } as EditorView, '1');
+                const state = createState(text);
+                const pos = findFootnoteDefinition(state, '1');
                 // Should find the definition AFTER the code block, not inside it
                 expect(pos).toBe(text.lastIndexOf('[^1]:'));
             });
 
             it('should return null if only match is inside code block', () => {
                 const text = 'Reference[^1] here.\n\n```\n[^1]: This is inside a code block\n```';
-                const { state } = createView(text);
-                const pos = findFootnoteDefinition({ state } as EditorView, '1');
+                const state = createState(text);
+                const pos = findFootnoteDefinition(state, '1');
                 expect(pos).toBeNull();
             });
         });

@@ -1,5 +1,5 @@
 import { ensureSyntaxTree } from '@codemirror/language';
-import type { EditorView } from '@codemirror/view';
+import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
 import { LinkType, type CodeContext, type LinkContext, type LinkLabel } from '../../types';
@@ -36,7 +36,7 @@ interface ReferenceDefinition {
  * Returns both the URL string and its position within the document
  * Also extracts the optional link title token if present
  */
-export function extractUrl(node: SyntaxNode, view: EditorView): ExtractedUrl | null {
+export function extractUrl(node: SyntaxNode, state: EditorState): ExtractedUrl | null {
     const cursor = node.cursor();
 
     // Enter the node
@@ -52,15 +52,15 @@ export function extractUrl(node: SyntaxNode, view: EditorView): ExtractedUrl | n
     // With GFM enabled, URL-looking link labels can also be URL nodes, e.g.
     // [https://example.com][ref]. Only URL nodes after "(" are destinations.
     do {
-        if (cursor.name === 'LinkMark' && view.state.doc.sliceString(cursor.from, cursor.to) === '(') {
+        if (cursor.name === 'LinkMark' && state.doc.sliceString(cursor.from, cursor.to) === '(') {
             isDestination = true;
         } else if (isDestination && cursor.name === 'URL') {
-            url = view.state.doc.sliceString(cursor.from, cursor.to);
+            url = state.doc.sliceString(cursor.from, cursor.to);
             urlFrom = cursor.from;
             urlTo = cursor.to;
         } else if (isDestination && cursor.name === 'LinkTitle') {
             // LinkTitle includes the quotes/parentheses; preserve verbatim
-            linkTitleToken = view.state.doc.sliceString(cursor.from, cursor.to);
+            linkTitleToken = state.doc.sliceString(cursor.from, cursor.to);
         }
     } while (cursor.nextSibling());
 
@@ -82,7 +82,7 @@ export function extractUrl(node: SyntaxNode, view: EditorView): ExtractedUrl | n
  * `![photo.png](:/abc...)` gives the label `photo.png` (range 2-11).
  * `[](:/abc...)` gives an empty label (range 1-1).
  */
-export function extractLinkLabel(node: SyntaxNode, view: EditorView): LinkLabel | null {
+export function extractLinkLabel(node: SyntaxNode, state: EditorState): LinkLabel | null {
     // The first child is the opening mark (`[` for links, `![` for images).
     const openMark = node.firstChild;
     if (openMark?.name !== 'LinkMark') return null;
@@ -90,8 +90,8 @@ export function extractLinkLabel(node: SyntaxNode, view: EditorView): LinkLabel 
     // Nested inline nodes (emphasis, code, images, ...) are single siblings, so the
     // next `]` LinkMark at this level closes the label.
     for (let child = openMark.nextSibling; child; child = child.nextSibling) {
-        if (child.name === 'LinkMark' && view.state.doc.sliceString(child.from, child.to) === ']') {
-            return { text: view.state.doc.sliceString(openMark.to, child.from), from: openMark.to, to: child.from };
+        if (child.name === 'LinkMark' && state.doc.sliceString(child.from, child.to) === ']') {
+            return { text: state.doc.sliceString(openMark.to, child.from), from: openMark.to, to: child.from };
         }
     }
 
@@ -181,7 +181,7 @@ export function parseInlineCode(codeText: string): Omit<CodeContext, 'from' | 't
  */
 export function parseCodeBlock(
     node: SyntaxNode,
-    view: EditorView
+    state: EditorState
 ): Omit<CodeContext, 'from' | 'to' | 'contextType'> | null {
     const cursor = node.cursor();
 
@@ -190,7 +190,7 @@ export function parseCodeBlock(
     if (cursor.firstChild()) {
         do {
             if (cursor.name === 'CodeText') {
-                const code = view.state.doc.sliceString(cursor.from, cursor.to);
+                const code = state.doc.sliceString(cursor.from, cursor.to);
                 codeTextNodes.push(code);
             }
         } while (cursor.nextSibling());
@@ -204,7 +204,7 @@ export function parseCodeBlock(
 
     // Fallback: If no CodeText child found, use regex to strip fence markers
     // This handles cases where FencedCode is a flat node
-    const codeText = view.state.doc.sliceString(node.from, node.to);
+    const codeText = state.doc.sliceString(node.from, node.to);
     const match = /^```[^\n]*\n([\s\S]*?)```\s*$/m.exec(codeText) || /^~~~[^\n]*\n([\s\S]*?)~~~\s*$/m.exec(codeText);
 
     if (!match) {
@@ -218,13 +218,13 @@ export function parseCodeBlock(
 /**
  * Extracts reference label from a Link node (e.g. "2" from [Google][2])
  */
-export function extractReferenceLabel(node: SyntaxNode, view: EditorView): string | null {
+export function extractReferenceLabel(node: SyntaxNode, state: EditorState): string | null {
     const cursor = node.cursor();
     if (!cursor.firstChild()) return null;
 
     do {
         if (cursor.name === 'LinkLabel') {
-            return view.state.doc.sliceString(cursor.from, cursor.to);
+            return state.doc.sliceString(cursor.from, cursor.to);
         }
     } while (cursor.nextSibling());
 
@@ -235,7 +235,7 @@ export function extractReferenceLabel(node: SyntaxNode, view: EditorView): strin
  * Extracts the label and URL from a LinkReference node's children.
  * Fields are left undefined when the corresponding child is absent.
  */
-function extractReferenceDefinition(node: SyntaxNode, view: EditorView): ReferenceDefinition {
+function extractReferenceDefinition(node: SyntaxNode, state: EditorState): ReferenceDefinition {
     const cursor = node.cursor();
     const definition: ReferenceDefinition = {};
 
@@ -243,9 +243,9 @@ function extractReferenceDefinition(node: SyntaxNode, view: EditorView): Referen
 
     do {
         if (cursor.name === 'LinkLabel') {
-            definition.label = view.state.doc.sliceString(cursor.from, cursor.to);
+            definition.label = state.doc.sliceString(cursor.from, cursor.to);
         } else if (cursor.name === 'URL') {
-            definition.url = view.state.doc.sliceString(cursor.from, cursor.to);
+            definition.url = state.doc.sliceString(cursor.from, cursor.to);
         }
     } while (cursor.nextSibling());
 
@@ -257,8 +257,8 @@ function extractReferenceDefinition(node: SyntaxNode, view: EditorView): Referen
  * Scans the document using a cursor to allow early exit
  * Uses the first occurrence if multiple definitions exist with the same label
  */
-export function findReferenceDefinition(view: EditorView, label: string): string | null {
-    const tree = ensureSyntaxTree(view.state, view.state.doc.length);
+export function findReferenceDefinition(state: EditorState, label: string): string | null {
+    const tree = ensureSyntaxTree(state, state.doc.length);
     if (!tree) return null;
     const cursor = tree.cursor();
     const normalizedLabel = label.toLowerCase();
@@ -266,7 +266,7 @@ export function findReferenceDefinition(view: EditorView, label: string): string
     // Loop through the entire tree in document order
     do {
         if (cursor.name === 'LinkReference') {
-            const { label: defLabel, url: defUrl } = extractReferenceDefinition(cursor.node, view);
+            const { label: defLabel, url: defUrl } = extractReferenceDefinition(cursor.node, state);
 
             // If this is the match, return immediately (early exit)
             // Note: Reference labels are case-insensitive per CommonMark spec
@@ -284,14 +284,14 @@ export function findReferenceDefinition(view: EditorView, label: string): string
  * Returns the position (from) of the definition line
  * Iterates through lines and tracks fenced code block state to skip matches inside code
  */
-export function findFootnoteDefinition(view: EditorView, label: string): number | null {
+export function findFootnoteDefinition(state: EditorState, label: string): number | null {
     const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pattern = new RegExp(`^\\s*\\[\\^${escapedLabel}\\]:`, 'i');
 
     let lineStart = 0;
     let inFencedCode = false;
 
-    for (const line of view.state.doc.iterLines()) {
+    for (const line of state.doc.iterLines()) {
         // Track fenced code blocks (``` or ~~~)
         if (/^(?:`{3,}|~{3,})/.test(line)) {
             inFencedCode = !inFencedCode;

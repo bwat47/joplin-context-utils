@@ -1,12 +1,11 @@
 import { markdown } from '@codemirror/lang-markdown';
 import { EditorState } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
 import { GFM } from '@lezer/markdown';
 
 import { getQuoteAtPosition } from './quoteExtraction';
 
-const createView = (doc: string) => {
-    const state = EditorState.create({
+const createState = (doc: string) => {
+    return EditorState.create({
         doc,
         extensions: [
             markdown({
@@ -14,13 +13,12 @@ const createView = (doc: string) => {
             }),
         ],
     });
-    return { state } as EditorView;
 };
 
 const quoteAt = (doc: string, needle: string) => {
-    const view = createView(doc);
+    const state = createState(doc);
     const pos = doc.indexOf(needle) + 1;
-    return getQuoteAtPosition(view, pos);
+    return getQuoteAtPosition(state, pos);
 };
 
 describe('quoteExtraction', () => {
@@ -100,7 +98,7 @@ describe('quoteExtraction', () => {
 
     it('returns null when the cursor is outside a quote', () => {
         const doc = '> quote\n\nplain text';
-        const view = createView(doc);
-        expect(getQuoteAtPosition(view, doc.indexOf('plain'))).toBeNull();
+        const state = createState(doc);
+        expect(getQuoteAtPosition(state, doc.indexOf('plain'))).toBeNull();
     });
 });

@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language';
-import type { EditorView } from '@codemirror/view';
+import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
 
 export interface ExtractedQuote {
@@ -8,8 +8,8 @@ export interface ExtractedQuote {
     to: number;
 }
 
-function findOutermostBlockquoteAtPosition(view: EditorView, pos: number): SyntaxNode | null {
-    const tree = syntaxTree(view.state);
+function findOutermostBlockquoteAtPosition(state: EditorState, pos: number): SyntaxNode | null {
+    const tree = syntaxTree(state);
     let match: SyntaxNode | null = null;
 
     tree.iterate({
@@ -75,13 +75,13 @@ function normalizeQuoteText(source: string): string {
     return stripLeadingAlertMarker(trimBlankEdgeLines(lines)).join('\n');
 }
 
-export function getQuoteAtPosition(view: EditorView, pos: number): ExtractedQuote | null {
-    const quoteNode = findOutermostBlockquoteAtPosition(view, pos);
+export function getQuoteAtPosition(state: EditorState, pos: number): ExtractedQuote | null {
+    const quoteNode = findOutermostBlockquoteAtPosition(state, pos);
     if (!quoteNode) {
         return null;
     }
 
-    const source = view.state.doc.sliceString(quoteNode.from, quoteNode.to);
+    const source = state.doc.sliceString(quoteNode.from, quoteNode.to);
     const text = normalizeQuoteText(source);
     if (!text) {
         return null;

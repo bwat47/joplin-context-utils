@@ -177,6 +177,7 @@ TypeScript uses `contextType` to narrow types safely.
 ### 2. Hybrid Detection Approach
 
 The plugin uses **syntax tree traversal for links** (robust) and a **hybrid approach for code** (practical).
+The editor content script passes the current `EditorState` to the context detection and parsing helpers.
 
 **For Links - Syntax Tree (Robust):**
 
@@ -190,13 +191,13 @@ const match = linkText.match(/\[([^\]]+)\]\(([^)]+)\)/);
 Good (syntax tree, robust):
 
 ```typescript
-function extractUrlFromLinkNode(node: SyntaxNode, view: EditorView): string | null {
+function extractUrlFromLinkNode(node: SyntaxNode, state: EditorState): string | null {
     const cursor = node.cursor();
     if (!cursor.firstChild()) return null;
 
     do {
         if (cursor.name === 'URL') {
-            return view.state.doc.sliceString(cursor.from, cursor.to);
+            return state.doc.sliceString(cursor.from, cursor.to);
         }
     } while (cursor.nextSibling());
 

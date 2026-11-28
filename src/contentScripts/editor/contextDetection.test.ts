@@ -1,13 +1,12 @@
 import { markdown } from '@codemirror/lang-markdown';
 import { EditorSelection, EditorState } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
 import { GFM } from '@lezer/markdown';
 
 import type { EditorContext } from '../../types';
 import { detectContextAtPosition, resolveViewerTasks } from './contextDetection';
 
-const createViewWithSelection = (doc: string, from: number, to: number) => {
-    const state = EditorState.create({
+const createStateWithSelection = (doc: string, from: number, to: number) => {
+    return EditorState.create({
         doc,
         selection: EditorSelection.single(from, to),
         extensions: [
@@ -17,11 +16,10 @@ const createViewWithSelection = (doc: string, from: number, to: number) => {
             }),
         ],
     });
-    return { state } as EditorView;
 };
 
-const createViewWithRanges = (doc: string, ranges: Array<[number, number]>, mainIndex = 0) => {
-    const state = EditorState.create({
+const createStateWithRanges = (doc: string, ranges: Array<[number, number]>, mainIndex = 0) => {
+    return EditorState.create({
         doc,
         selection: EditorSelection.create(
             ranges.map(([anchor, head]) => EditorSelection.range(anchor, head)),
@@ -34,7 +32,6 @@ const createViewWithRanges = (doc: string, ranges: Array<[number, number]>, main
             }),
         ],
     });
-    return { state } as EditorView;
 };
 
 const getLinkSelection = (contexts: ReturnType<typeof detectContextAtPosition>) => {
@@ -50,15 +47,15 @@ const getContext = <T extends EditorContext['contextType']>(
         | undefined;
 };
 
-const createViewWithCursor = (doc: string, pos: number) => {
-    return createViewWithSelection(doc, pos, pos);
+const createStateWithCursor = (doc: string, pos: number) => {
+    return createStateWithSelection(doc, pos, pos);
 };
 
 describe('contextDetection', () => {
     it('deduplicates autolink URL nodes in selection', () => {
         const doc = '<https://joplinapp.org>';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeDefined();
@@ -68,8 +65,8 @@ describe('contextDetection', () => {
 
     it('returns one link for a bare URL selection', () => {
         const doc = 'https://joplinapp.org';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeDefined();
@@ -79,8 +76,8 @@ describe('contextDetection', () => {
 
     it('preserves title attributes for markdown links in selection', () => {
         const doc = '[Joplin](https://joplinapp.org "Docs Title")';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeDefined();
@@ -91,8 +88,8 @@ describe('contextDetection', () => {
 
     it('does not count a URL-shaped markdown link label as a second selection link', () => {
         const doc = '[https://google.com](https://google.com)';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeDefined();
@@ -103,8 +100,8 @@ describe('contextDetection', () => {
 
     it('excludes reference-style links from selection', () => {
         const doc = '[Ref][r]\n\n[r]: https://joplinapp.org';
-        const view = createViewWithSelection(doc, 0, '[Ref][r]'.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, '[Ref][r]'.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeUndefined();
@@ -113,8 +110,8 @@ describe('contextDetection', () => {
     it('does not count a URL-shaped reference link label as a selection link', () => {
         const doc = '[https://google.com][ref]\n\n[ref]: https://google.com';
         const selectedText = '[https://google.com][ref]';
-        const view = createViewWithSelection(doc, 0, selectedText.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, selectedText.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeUndefined();
@@ -122,8 +119,8 @@ describe('contextDetection', () => {
 
     it('excludes markdown images from selection', () => {
         const doc = '![Alt](https://joplinapp.org/logo.png "Logo")';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeUndefined();
@@ -131,8 +128,8 @@ describe('contextDetection', () => {
 
     it('excludes html img tags from selection', () => {
         const doc = '<img src="https://joplinapp.org/logo.png" alt="Logo" />';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeUndefined();
@@ -144,11 +141,11 @@ describe('contextDetection', () => {
         const secondUrl = 'https://b.example.com';
         const firstFrom = doc.indexOf(firstUrl);
         const secondFrom = doc.indexOf(secondUrl);
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [firstFrom, firstFrom + firstUrl.length],
             [secondFrom, secondFrom + secondUrl.length],
         ]);
-        const contexts = detectContextAtPosition(view, firstFrom);
+        const contexts = detectContextAtPosition(state, firstFrom);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection).toBeDefined();
@@ -162,11 +159,11 @@ describe('contextDetection', () => {
         const firstFrom = doc.indexOf(firstUrl);
         const secondFrom = doc.indexOf(secondUrl);
         // Provide the later range first to confirm sorting by position.
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [secondFrom, secondFrom + secondUrl.length],
             [firstFrom, firstFrom + firstUrl.length],
         ]);
-        const contexts = detectContextAtPosition(view, secondFrom);
+        const contexts = detectContextAtPosition(state, secondFrom);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection?.links.map((link) => link.url)).toEqual([firstUrl, secondUrl]);
@@ -176,14 +173,14 @@ describe('contextDetection', () => {
         const doc = 'See https://a.example.com here';
         const url = 'https://a.example.com';
         const from = doc.indexOf(url);
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [from, from + 5],
             [from + 6, from + url.length],
         ]);
 
-        expect(view.state.selection.ranges).toHaveLength(2);
+        expect(state.selection.ranges).toHaveLength(2);
 
-        const contexts = detectContextAtPosition(view, from);
+        const contexts = detectContextAtPosition(state, from);
         const linkSelection = getLinkSelection(contexts);
 
         expect(linkSelection?.links).toHaveLength(1);
@@ -196,11 +193,11 @@ describe('contextDetection', () => {
         const secondUrl = 'https://b.example.com';
         const cursorPos = doc.indexOf(firstUrl) + 2; // bare cursor inside the first link
         const secondFrom = doc.indexOf(secondUrl);
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [cursorPos, cursorPos],
             [secondFrom, secondFrom + secondUrl.length],
         ]);
-        const contexts = detectContextAtPosition(view, cursorPos);
+        const contexts = detectContextAtPosition(state, cursorPos);
         const linkSelection = getLinkSelection(contexts);
 
         // Only the non-empty range contributes a link.
@@ -209,8 +206,8 @@ describe('contextDetection', () => {
 
     it('detects task context on an unchecked task line', () => {
         const doc = '- [ ] Task item';
-        const view = createViewWithCursor(doc, doc.indexOf('['));
-        const contexts = detectContextAtPosition(view, doc.indexOf('['));
+        const state = createStateWithCursor(doc, doc.indexOf('['));
+        const contexts = detectContextAtPosition(state, doc.indexOf('['));
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -223,8 +220,8 @@ describe('contextDetection', () => {
 
     it('detects task context on a checked task line', () => {
         const doc = '- [x] Task item';
-        const view = createViewWithCursor(doc, doc.indexOf('['));
-        const contexts = detectContextAtPosition(view, doc.indexOf('['));
+        const state = createStateWithCursor(doc, doc.indexOf('['));
+        const contexts = detectContextAtPosition(state, doc.indexOf('['));
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -237,8 +234,8 @@ describe('contextDetection', () => {
 
     it('detects task context for a selection with counts', () => {
         const doc = '- [ ] Task one\n- [x] Task two';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -251,11 +248,11 @@ describe('contextDetection', () => {
         const doc = '- [ ] Task one\n- [x] Task two\nPlain text';
         const firstTaskPos = doc.indexOf('Task one');
         const secondTaskPos = doc.indexOf('Task two');
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [firstTaskPos, firstTaskPos],
             [secondTaskPos, secondTaskPos],
         ]);
-        const contexts = detectContextAtPosition(view, firstTaskPos);
+        const contexts = detectContextAtPosition(state, firstTaskPos);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -271,11 +268,11 @@ describe('contextDetection', () => {
         const firstTo = '- [ ] First'.length;
         const secondFrom = doc.indexOf('- [x]');
         const secondTo = doc.length;
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [firstFrom, firstTo],
             [secondFrom, secondTo],
         ]);
-        const contexts = detectContextAtPosition(view, firstFrom);
+        const contexts = detectContextAtPosition(state, firstFrom);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -289,11 +286,11 @@ describe('contextDetection', () => {
         const cursorPos = doc.indexOf('Cursor');
         const selectionFrom = doc.indexOf('- [x]');
         const selectionTo = doc.length;
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [cursorPos, cursorPos],
             [selectionFrom, selectionTo],
         ]);
-        const contexts = detectContextAtPosition(view, cursorPos);
+        const contexts = detectContextAtPosition(state, cursorPos);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -306,11 +303,11 @@ describe('contextDetection', () => {
         const doc = '- [ ] Same task';
         const firstCursor = doc.indexOf('[');
         const secondCursor = doc.indexOf('task');
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [firstCursor, firstCursor],
             [secondCursor, secondCursor],
         ]);
-        const contexts = detectContextAtPosition(view, firstCursor);
+        const contexts = detectContextAtPosition(state, firstCursor);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -323,11 +320,11 @@ describe('contextDetection', () => {
         const doc = 'Use `render` here\n- [ ] Task item';
         const codePos = doc.indexOf('render');
         const taskPos = doc.indexOf('Task item');
-        const view = createViewWithRanges(doc, [
+        const state = createStateWithRanges(doc, [
             [codePos, codePos],
             [taskPos, taskPos],
         ]);
-        const contexts = detectContextAtPosition(view, codePos);
+        const contexts = detectContextAtPosition(state, codePos);
 
         const codeContext = getContext(contexts, 'code');
         const taskContext = getContext(contexts, 'task');
@@ -342,8 +339,8 @@ describe('contextDetection', () => {
     it('detects inline code context', () => {
         const doc = 'Use `code` here';
         const pos = doc.indexOf('code');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const codeContext = getContext(contexts, 'code');
 
         expect(codeContext).toBeDefined();
@@ -353,8 +350,8 @@ describe('contextDetection', () => {
     it('detects fenced code block context', () => {
         const doc = '```\nconst x = 1;\n```';
         const pos = doc.indexOf('const');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const codeContext = getContext(contexts, 'code');
 
         expect(codeContext).toBeDefined();
@@ -364,8 +361,8 @@ describe('contextDetection', () => {
     it('detects footnote context at cursor', () => {
         const doc = 'Note[^1]\n\n[^1]: Footnote text';
         const pos = doc.indexOf('^1');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const footnoteContext = getContext(contexts, 'footnote');
 
         expect(footnoteContext).toBeDefined();
@@ -377,8 +374,8 @@ describe('contextDetection', () => {
         'detects email autolink context at cursor position %i',
         (pos) => {
             const doc = '<bobo@nowhere.com>';
-            const view = createViewWithCursor(doc, pos);
-            const contexts = detectContextAtPosition(view, pos);
+            const state = createStateWithCursor(doc, pos);
+            const contexts = detectContextAtPosition(state, pos);
             const linkContext = getContext(contexts, 'link');
 
             expect(linkContext).toBeDefined();
@@ -394,8 +391,8 @@ describe('contextDetection', () => {
     it('keeps reserved characters in a copyable email address while escaping its mailto URL', () => {
         const doc = '<a#b?c%d+e@example.com>';
         const pos = doc.indexOf('@');
-        const view = createViewWithCursor(doc, pos);
-        const linkContext = getContext(detectContextAtPosition(view, pos), 'link');
+        const state = createStateWithCursor(doc, pos);
+        const linkContext = getContext(detectContextAtPosition(state, pos), 'link');
 
         expect(linkContext?.url).toBe('mailto:a%23b%3Fc%25d%2Be@example.com');
         expect(linkContext?.emailAddress).toBe('a#b?c%d+e@example.com');
@@ -404,8 +401,8 @@ describe('contextDetection', () => {
     it('detects URL autolinks as external links', () => {
         const doc = '<https://google.com>';
         const pos = doc.indexOf('google');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const linkContext = getContext(contexts, 'link');
 
         expect(linkContext).toBeDefined();
@@ -417,8 +414,8 @@ describe('contextDetection', () => {
     it('does not detect a plain email address', () => {
         const doc = 'Contact bobo@nowhere.com today';
         const pos = doc.indexOf('@');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
 
         expect(getContext(contexts, 'link')).toBeUndefined();
     });
@@ -426,8 +423,8 @@ describe('contextDetection', () => {
     it('detects markdown link context at cursor', () => {
         const doc = '[Joplin](https://joplinapp.org)';
         const pos = doc.indexOf('Joplin');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const linkContext = getContext(contexts, 'link');
 
         expect(linkContext).toBeDefined();
@@ -440,8 +437,8 @@ describe('contextDetection', () => {
     it('marks markdown image links as image contexts', () => {
         const doc = '![Alt](https://joplinapp.org/logo.png "Logo")';
         const pos = doc.indexOf('Alt');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const linkContext = getContext(contexts, 'link');
 
         expect(linkContext).toBeDefined();
@@ -458,7 +455,7 @@ describe('contextDetection', () => {
             { name: 'empty label', doc: `Text [](${resourceUrl})`, label: '' },
         ])('records the label range of a $name', ({ doc, label }) => {
             const pos = doc.indexOf(resourceUrl) + 3;
-            const contexts = detectContextAtPosition(createViewWithCursor(doc, pos), pos);
+            const contexts = detectContextAtPosition(createStateWithCursor(doc, pos), pos);
             const linkLabel = getContext(contexts, 'link')?.linkLabel;
 
             expect(linkLabel?.text).toBe(label);
@@ -469,7 +466,7 @@ describe('contextDetection', () => {
             const image = `![inner.png](${resourceUrl})`;
             const doc = `[${image}](https://example.com)`;
             const pos = doc.indexOf('inner');
-            const contexts = detectContextAtPosition(createViewWithCursor(doc, pos), pos);
+            const contexts = detectContextAtPosition(createStateWithCursor(doc, pos), pos);
 
             expect(getContext(contexts, 'link')?.linkLabel?.text).toBe(image);
         });
@@ -480,10 +477,10 @@ describe('contextDetection', () => {
             const refDoc = `[photo][ref]\n\n[ref]: ${resourceUrl}`;
 
             const htmlContext = getContext(
-                detectContextAtPosition(createViewWithCursor(htmlDoc, htmlPos), htmlPos),
+                detectContextAtPosition(createStateWithCursor(htmlDoc, htmlPos), htmlPos),
                 'link'
             );
-            const refContext = getContext(detectContextAtPosition(createViewWithCursor(refDoc, 2), 2), 'link');
+            const refContext = getContext(detectContextAtPosition(createStateWithCursor(refDoc, 2), 2), 'link');
 
             expect(htmlContext?.type).toBe('joplin-resource');
             expect(htmlContext?.linkLabel).toMatchObject({
@@ -502,7 +499,7 @@ describe('contextDetection', () => {
             const second = `<img src="${resourceUrl}" width="250" alt='photo.png'>`;
             const doc = `Text above\n\n<div>\n${first}\n${second}\n</div>`;
             const pos = doc.indexOf(resourceUrl);
-            const context = getContext(detectContextAtPosition(createViewWithCursor(doc, pos), pos), 'link');
+            const context = getContext(detectContextAtPosition(createStateWithCursor(doc, pos), pos), 'link');
             const from = doc.indexOf(second);
             expect(context?.url).toBe(resourceUrl);
             expect(context?.htmlImageRange).toEqual({ from, to: from + second.length });
@@ -515,8 +512,8 @@ describe('contextDetection', () => {
     it('detects heading context on a heading line', () => {
         const doc = '# My Heading';
         const pos = doc.indexOf('Heading');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const headingContext = getContext(contexts, 'heading');
 
         expect(headingContext).toBeDefined();
@@ -528,8 +525,8 @@ describe('contextDetection', () => {
     it('detects both code AND heading for inline code inside a heading', () => {
         const doc = '# Use `render` here';
         const pos = doc.indexOf('render');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
 
         const codeContext = getContext(contexts, 'code');
         const headingContext = getContext(contexts, 'heading');
@@ -543,8 +540,8 @@ describe('contextDetection', () => {
     it('does not detect a heading context on a non-heading line', () => {
         const doc = '# Heading\n\nA plain paragraph';
         const pos = doc.indexOf('plain');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
 
         expect(getContext(contexts, 'heading')).toBeUndefined();
     });
@@ -552,8 +549,8 @@ describe('contextDetection', () => {
     it('detects quote context on a quote line', () => {
         const doc = '> Quoted text';
         const pos = doc.indexOf('Quoted');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const quoteContext = getContext(contexts, 'quote');
 
         expect(quoteContext).toBeDefined();
@@ -564,8 +561,8 @@ describe('contextDetection', () => {
     it('detects both code AND quote for inline code inside a quote', () => {
         const doc = '> Use `render` here';
         const pos = doc.indexOf('render');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
 
         const codeContext = getContext(contexts, 'code');
         const quoteContext = getContext(contexts, 'quote');
@@ -579,8 +576,8 @@ describe('contextDetection', () => {
     it('detects both link AND quote for a link inside a quote', () => {
         const doc = '> Visit [Joplin](https://joplinapp.org)';
         const pos = doc.indexOf('Joplin');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
 
         const linkContext = getContext(contexts, 'link');
         const quoteContext = getContext(contexts, 'quote');
@@ -594,8 +591,8 @@ describe('contextDetection', () => {
     it('detects a task on a task line inside a quote', () => {
         const doc = '> - [ ] task in quote';
         const pos = doc.indexOf('task');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -608,8 +605,8 @@ describe('contextDetection', () => {
     it('detects a checked task inside a nested quote', () => {
         const doc = '> > - [x] done in nested quote';
         const pos = doc.indexOf('done');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -620,8 +617,8 @@ describe('contextDetection', () => {
 
     it('detects task context for selected task lines inside a quote', () => {
         const doc = '> - [ ] first\n> - [x] second';
-        const view = createViewWithSelection(doc, 0, doc.length);
-        const contexts = detectContextAtPosition(view, 0);
+        const state = createStateWithSelection(doc, 0, doc.length);
+        const contexts = detectContextAtPosition(state, 0);
         const taskContext = getContext(contexts, 'task');
 
         expect(taskContext).toBeDefined();
@@ -633,8 +630,8 @@ describe('contextDetection', () => {
     it('detects both code AND task for inline code inside a task', () => {
         const doc = '- [ ] Use `render` here';
         const pos = doc.indexOf('render');
-        const view = createViewWithCursor(doc, pos);
-        const contexts = detectContextAtPosition(view, pos);
+        const state = createStateWithCursor(doc, pos);
+        const contexts = detectContextAtPosition(state, pos);
 
         const codeContext = getContext(contexts, 'code');
         const taskContext = getContext(contexts, 'task');
@@ -650,9 +647,9 @@ describe('contextDetection', () => {
         const doc = ['### Heading', '', '- [x] first', '- [ ] second', '    - [x] nested', '- plain item'].join('\n');
 
         it('resolves viewer source lines to tasks without changing the selection', () => {
-            const view = createViewWithCursor(doc, 0);
+            const state = createStateWithCursor(doc, 0);
 
-            const taskContext = resolveViewerTasks(view, [
+            const taskContext = resolveViewerTasks(state, [
                 { line: 4, checked: true },
                 { line: 2, checked: true },
                 { line: 3, checked: false },
@@ -666,21 +663,21 @@ describe('contextDetection', () => {
             ]);
             expect(taskContext?.checkedCount).toBe(2);
             expect(taskContext?.uncheckedCount).toBe(1);
-            expect(view.state.selection.main.head).toBe(0);
+            expect(state.selection.main.head).toBe(0);
         });
 
         it('returns null when a line is not a task', () => {
-            const view = createViewWithCursor(doc, 0);
+            const state = createStateWithCursor(doc, 0);
 
-            expect(resolveViewerTasks(view, [{ line: 5, checked: false }])).toBeNull();
-            expect(resolveViewerTasks(view, [{ line: 0, checked: false }])).toBeNull();
+            expect(resolveViewerTasks(state, [{ line: 5, checked: false }])).toBeNull();
+            expect(resolveViewerTasks(state, [{ line: 0, checked: false }])).toBeNull();
         });
 
         it('returns null when the viewer checkbox state no longer matches the source', () => {
-            const view = createViewWithCursor(doc, 0);
+            const state = createStateWithCursor(doc, 0);
 
             expect(
-                resolveViewerTasks(view, [
+                resolveViewerTasks(state, [
                     { line: 2, checked: true },
                     { line: 3, checked: true },
                 ])
@@ -688,15 +685,15 @@ describe('contextDetection', () => {
         });
 
         it('returns null when a line is outside the document', () => {
-            const view = createViewWithCursor(doc, 0);
+            const state = createStateWithCursor(doc, 0);
 
-            expect(resolveViewerTasks(view, [{ line: 6, checked: false }])).toBeNull();
+            expect(resolveViewerTasks(state, [{ line: 6, checked: false }])).toBeNull();
         });
 
         it('does not treat task syntax inside a code block as a task', () => {
-            const view = createViewWithCursor('```\n- [ ] not a task\n```', 0);
+            const state = createStateWithCursor('```\n- [ ] not a task\n```', 0);
 
-            expect(resolveViewerTasks(view, [{ line: 1, checked: false }])).toBeNull();
+            expect(resolveViewerTasks(state, [{ line: 1, checked: false }])).toBeNull();
         });
     });
 });

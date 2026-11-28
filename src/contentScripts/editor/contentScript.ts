@@ -137,7 +137,7 @@ export default (context: ContentScriptContext): MarkdownEditorContentScriptModul
             // This is called on-demand when the context menu opens
             editorControl.registerCommand(GET_CONTEXT_AT_CURSOR_COMMAND, () => {
                 const pos = view.state.selection.main.head;
-                const contexts = detectContextAtPosition(view, pos);
+                const contexts = detectContextAtPosition(view.state, pos);
                 const noteId = view.state.facet(noteIdFacet);
                 for (const item of contexts) {
                     if (item.contextType === 'link') item.noteId = noteId;
@@ -165,7 +165,7 @@ export default (context: ContentScriptContext): MarkdownEditorContentScriptModul
                     logger.warn('resolveViewerTasks: invalid viewer tasks', viewerTasks);
                     return null;
                 }
-                const taskContext = resolveViewerTasks(view, viewerTasks);
+                const taskContext = resolveViewerTasks(view.state, viewerTasks);
                 logger.debug('Viewer tasks resolved:', taskContext);
                 return taskContext;
             });

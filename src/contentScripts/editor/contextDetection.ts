@@ -1,5 +1,5 @@
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import type { EditorView } from '@codemirror/view';
+import type { EditorState } from '@codemirror/state';
 import type { SyntaxNodeRef } from '@lezer/common';
 
 import {
@@ -41,16 +41,16 @@ const VIEWER_TASK_PARSE_TIMEOUT_MS = 200;
  * Returns an array of contexts to support multiple contexts at the same position
  * (e.g., inline code within a task list item)
  *
- * @param view - CodeMirror 6 EditorView instance
+ * @param state - CodeMirror editor state
  * @param pos - Cursor position to check
  * @returns Array of EditorContext (may be empty)
  */
-export function detectContextAtPosition(view: EditorView, pos: number): EditorContext[] {
-    const taskContext = detectTasksInSelectionRanges(view);
+export function detectContextAtPosition(state: EditorState, pos: number): EditorContext[] {
+    const taskContext = detectTasksInSelectionRanges(state);
 
     // Check if any range is a real selection (not just a cursor). Covers multiple
     // selections, including when the main range is a bare cursor but others aren't.
-    const hasNonEmptyRange = view.state.selection.ranges.some((range) => range.from !== range.to);
+    const hasNonEmptyRange = state.selection.ranges.some((range) => range.from !== range.to);
     if (hasNonEmptyRange) {
         const selectionContexts: EditorContext[] = [];
 
@@ -59,7 +59,7 @@ export function detectContextAtPosition(view: EditorView, pos: number): EditorCo
         }
 
         // Check for links across all selection ranges (for batch title fetching)
-        const linkSelection = detectLinksInSelection(view);
+        const linkSelection = detectLinksInSelection(state);
         if (linkSelection) {
             selectionContexts.push(linkSelection);
         }
@@ -74,7 +74,7 @@ export function detectContextAtPosition(view: EditorView, pos: number): EditorCo
     const contexts: EditorContext[] = [];
 
     // First, detect primary context (code, links, images) via syntax tree
-    const primaryContext = detectPrimaryContext(view, pos);
+    const primaryContext = detectPrimaryContext(state, pos);
     if (primaryContext) {
         contexts.push(primaryContext);
     }
@@ -87,14 +87,14 @@ export function detectContextAtPosition(view: EditorView, pos: number): EditorCo
 
     // Always check if we're on a heading (secondary context)
     // This allows showing heading link options alongside e.g. inline code in a heading
-    const headingContext = detectHeadingContext(view, pos);
+    const headingContext = detectHeadingContext(state, pos);
     if (headingContext) {
         contexts.push(headingContext);
     }
 
     // Always check if we're in a block quote (secondary context)
     // This allows showing quote actions alongside e.g. inline code or links in a quote
-    const quoteContext = detectQuoteContext(view, pos);
+    const quoteContext = detectQuoteContext(state, pos);
     if (quoteContext) {
         contexts.push(quoteContext);
     }
@@ -107,16 +107,16 @@ export function detectContextAtPosition(view: EditorView, pos: number): EditorCo
  * Returns a HeadingContext with the heading text and unique anchor if the
  * cursor is on a heading, null otherwise.
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @param pos - Cursor position
  */
-function detectHeadingContext(view: EditorView, pos: number): HeadingContext | null {
-    const heading = getHeadingAtPosition(view, pos);
+function detectHeadingContext(state: EditorState, pos: number): HeadingContext | null {
+    const heading = getHeadingAtPosition(state, pos);
     if (!heading) {
         return null;
     }
 
-    const line = view.state.doc.lineAt(pos);
+    const line = state.doc.lineAt(pos);
     return {
         contextType: 'heading',
         headingText: heading.text,
@@ -131,11 +131,11 @@ function detectHeadingContext(view: EditorView, pos: number): HeadingContext | n
  * Returns a QuoteContext with quote markers removed if the cursor is inside a
  * block quote, null otherwise.
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @param pos - Cursor position
  */
-function detectQuoteContext(view: EditorView, pos: number): QuoteContext | null {
-    const quote = getQuoteAtPosition(view, pos);
+function detectQuoteContext(state: EditorState, pos: number): QuoteContext | null {
+    const quote = getQuoteAtPosition(state, pos);
     if (!quote) {
         return null;
     }
@@ -152,12 +152,12 @@ function detectQuoteContext(view: EditorView, pos: number): QuoteContext | null 
  * Detects primary context (code, links, images) via syntax tree traversal
  * Does NOT include task detection (that's handled separately)
  *
- * @param view - CodeMirror 6 EditorView instance
+ * @param state - CodeMirror editor state
  * @param pos - Cursor position to check
  * @returns Primary context if found, null otherwise
  */
-function detectPrimaryContext(view: EditorView, pos: number): LinkContext | CodeContext | FootnoteContext | null {
-    const tree = syntaxTree(view.state);
+function detectPrimaryContext(state: EditorState, pos: number): LinkContext | CodeContext | FootnoteContext | null {
+    const tree = syntaxTree(state);
     // Cast prevents narrowing to `null`; TS does not track the assignment inside the iterate callback
     let context = null as LinkContext | CodeContext | null;
 
@@ -166,7 +166,7 @@ function detectPrimaryContext(view: EditorView, pos: number): LinkContext | Code
         from: pos,
         to: pos,
         enter: (node) => {
-            const detectedContext = detectContextForNode(view, node, pos);
+            const detectedContext = detectContextForNode(state, node, pos);
             if (detectedContext) {
                 context = detectedContext;
                 return false;
@@ -175,41 +175,41 @@ function detectPrimaryContext(view: EditorView, pos: number): LinkContext | Code
         },
     });
 
-    return context ?? detectFootnoteContext(view, pos);
+    return context ?? detectFootnoteContext(state, pos);
 }
 
 /**
  * Maps supported syntax node types to their specialized context detectors.
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @param node - Syntax node at the cursor position
  * @returns Detected link or code context, null for unsupported nodes
  */
-function detectContextForNode(view: EditorView, node: SyntaxNodeRef, pos: number): LinkContext | CodeContext | null {
+function detectContextForNode(state: EditorState, node: SyntaxNodeRef, pos: number): LinkContext | CodeContext | null {
     switch (node.type.name) {
         case 'InlineCode':
         case 'CodeText':
-            return detectInlineCodeContext(view, node);
+            return detectInlineCodeContext(state, node);
         case 'FencedCode':
         case 'CodeBlock':
-            return detectCodeBlockContext(view, node);
+            return detectCodeBlockContext(state, node);
         case 'Link':
-            return detectLinkContext(view, node);
+            return detectLinkContext(state, node);
         case 'Image':
-            return detectMarkdownImageContext(view, node);
+            return detectMarkdownImageContext(state, node);
         case 'URL':
         case 'Autolink':
-            return detectUrlContext(view, node);
+            return detectUrlContext(state, node);
         case 'HTMLTag':
         case 'HTMLBlock':
-            return detectHtmlImageContext(view, node, pos);
+            return detectHtmlImageContext(state, node, pos);
         default:
             return null;
     }
 }
 
-function detectInlineCodeContext(view: EditorView, node: SyntaxNodeRef): CodeContext | null {
-    const codeText = view.state.doc.sliceString(node.from, node.to);
+function detectInlineCodeContext(state: EditorState, node: SyntaxNodeRef): CodeContext | null {
+    const codeText = state.doc.sliceString(node.from, node.to);
     const parsedCode = parseInlineCode(codeText);
     if (!parsedCode) {
         return null;
@@ -223,8 +223,8 @@ function detectInlineCodeContext(view: EditorView, node: SyntaxNodeRef): CodeCon
     };
 }
 
-function detectCodeBlockContext(view: EditorView, node: SyntaxNodeRef): CodeContext | null {
-    const parsedCode = parseCodeBlock(node.node, view);
+function detectCodeBlockContext(state: EditorState, node: SyntaxNodeRef): CodeContext | null {
+    const parsedCode = parseCodeBlock(node.node, state);
     if (!parsedCode) {
         return null;
     }
@@ -242,16 +242,16 @@ function detectCodeBlockContext(view: EditorView, node: SyntaxNodeRef): CodeCont
  * Direct links retain both the URL range and full Markdown range so callers can
  * replace the complete link while preserving its optional title attribute.
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @param node - Link syntax node to inspect
  * @returns Link context if the URL can be classified, null otherwise
  */
-function detectLinkContext(view: EditorView, node: SyntaxNodeRef): LinkContext | null {
-    const extracted = extractUrl(node.node, view);
+function detectLinkContext(state: EditorState, node: SyntaxNodeRef): LinkContext | null {
+    const extracted = extractUrl(node.node, state);
     if (extracted) {
         const classified = classifyUrl(extracted.url);
         if (classified) {
-            const fullLinkText = view.state.doc.sliceString(node.from, node.to);
+            const fullLinkText = state.doc.sliceString(node.from, node.to);
             return {
                 contextType: 'link',
                 ...classified,
@@ -263,19 +263,19 @@ function detectLinkContext(view: EditorView, node: SyntaxNodeRef): LinkContext |
                 // Preserve optional title attribute.
                 linkTitleToken: extracted.linkTitleToken,
                 expectedText: fullLinkText,
-                linkLabel: extractLinkLabel(node.node, view) ?? undefined,
+                linkLabel: extractLinkLabel(node.node, state) ?? undefined,
             };
         }
     }
 
-    let label = extractReferenceLabel(node.node, view);
+    let label = extractReferenceLabel(node.node, state);
     // Shortcut links have no LinkLabel child; collapsed links have a LinkLabel
     // whose literal value is "[]", so both forms fall back to the full node text.
     if (!label || label === '[]') {
-        label = view.state.doc.sliceString(node.from, node.to).replace(/\[\]$/, '');
+        label = state.doc.sliceString(node.from, node.to).replace(/\[\]$/, '');
     }
 
-    const refUrl = label ? findReferenceDefinition(view, label) : null;
+    const refUrl = label ? findReferenceDefinition(state, label) : null;
     const classified = refUrl ? classifyUrl(refUrl) : null;
     if (!classified) {
         return null;
@@ -290,8 +290,8 @@ function detectLinkContext(view: EditorView, node: SyntaxNodeRef): LinkContext |
     };
 }
 
-function detectMarkdownImageContext(view: EditorView, node: SyntaxNodeRef): LinkContext | null {
-    const extracted = extractUrl(node.node, view);
+function detectMarkdownImageContext(state: EditorState, node: SyntaxNodeRef): LinkContext | null {
+    const extracted = extractUrl(node.node, state);
     const classified = extracted ? classifyUrl(extracted.url) : null;
     if (!classified) {
         return null;
@@ -305,18 +305,18 @@ function detectMarkdownImageContext(view: EditorView, node: SyntaxNodeRef): Link
         isImage: true,
         markdownLinkFrom: node.from,
         markdownLinkTo: node.to,
-        expectedText: view.state.doc.sliceString(node.from, node.to),
-        linkLabel: extractLinkLabel(node.node, view) ?? undefined,
+        expectedText: state.doc.sliceString(node.from, node.to),
+        linkLabel: extractLinkLabel(node.node, state) ?? undefined,
     };
 }
 
-function detectUrlContext(view: EditorView, node: SyntaxNodeRef): LinkContext | null {
+function detectUrlContext(state: EditorState, node: SyntaxNodeRef): LinkContext | null {
     // The URL child of an Autolink is handled by the parent so angle brackets stay in range.
     if (node.type.name === 'URL' && node.node.parent?.type.name === 'Autolink') {
         return null;
     }
 
-    const urlText = view.state.doc.sliceString(node.from, node.to);
+    const urlText = state.doc.sliceString(node.from, node.to);
     const url = urlText.replace(/^<|>$/g, '');
     // Email autolinks (`<user@example.com>`) have no scheme. Bare addresses are URL
     // nodes under GFM and stay unclassified so they do not show email options.
@@ -334,8 +334,8 @@ function detectUrlContext(view: EditorView, node: SyntaxNodeRef): LinkContext | 
     };
 }
 
-function detectHtmlImageContext(view: EditorView, node: SyntaxNodeRef, pos: number): LinkContext | null {
-    const htmlText = view.state.doc.sliceString(node.from, node.to);
+function detectHtmlImageContext(state: EditorState, node: SyntaxNodeRef, pos: number): LinkContext | null {
+    const htmlText = state.doc.sliceString(node.from, node.to);
     const parsedImage = parseImageTag(htmlText, pos - node.from);
     if (!parsedImage?.htmlImageRange || !parsedImage.linkLabel) {
         return null;
@@ -364,12 +364,12 @@ function detectHtmlImageContext(view: EditorView, node: SyntaxNodeRef, pos: numb
  * CodeMirror's Markdown parser does not recognize footnote syntax, so this runs
  * only after syntax-tree detection and returns a context only for a defined label.
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @param pos - Cursor position to inspect
  * @returns Footnote context if a matching definition exists, null otherwise
  */
-function detectFootnoteContext(view: EditorView, pos: number): FootnoteContext | null {
-    const line = view.state.doc.lineAt(pos);
+function detectFootnoteContext(state: EditorState, pos: number): FootnoteContext | null {
+    const line = state.doc.lineAt(pos);
     const relativePos = pos - line.from;
     const footnoteRegex = /\[\^([^\]]+)\]/g;
     let match;
@@ -383,7 +383,7 @@ function detectFootnoteContext(view: EditorView, pos: number): FootnoteContext |
 
         // A successful match always includes the required label capture.
         const label = match[1]!;
-        const targetPos = findFootnoteDefinition(view, label);
+        const targetPos = findFootnoteDefinition(state, label);
         if (targetPos === null) {
             continue;
         }
@@ -405,12 +405,12 @@ function detectFootnoteContext(view: EditorView, pos: number): FootnoteContext |
  * This is separate from primary context detection to allow showing both
  * Uses syntax tree to verify we're in a Task node
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @param pos - Cursor position
  * @returns TaskInfo if on a task list line, null otherwise
  */
-function detectTaskAtPosition(view: EditorView, pos: number): TaskInfo | null {
-    const tree = syntaxTree(view.state);
+function detectTaskAtPosition(state: EditorState, pos: number): TaskInfo | null {
+    const tree = syntaxTree(state);
     // Cast prevents narrowing to `false`; TS does not track the assignment inside the iterate callback
     let isInTaskList = false as boolean;
 
@@ -433,7 +433,7 @@ function detectTaskAtPosition(view: EditorView, pos: number): TaskInfo | null {
         return null;
     }
 
-    const line = view.state.doc.lineAt(pos);
+    const line = state.doc.lineAt(pos);
     const lineText = line.text;
 
     // Match task list checkbox: "  - [ ] Task" or "    * [x] Done"
@@ -457,17 +457,17 @@ function detectTaskAtPosition(view: EditorView, pos: number): TaskInfo | null {
  * Cursor ranges detect their current task line; non-empty ranges scan selected task lines.
  * Uses syntax tree to verify each line is in a Task node
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @returns TaskContext if tasks found, null otherwise
  */
-function detectTasksInSelectionRanges(view: EditorView): TaskContext | null {
+function detectTasksInSelectionRanges(state: EditorState): TaskContext | null {
     const tasks = new Map<number, TaskInfo>();
 
-    for (const range of view.state.selection.ranges) {
+    for (const range of state.selection.ranges) {
         const rangeTasks =
             range.from === range.to
-                ? [detectTaskAtPosition(view, range.head)].filter((task): task is TaskInfo => task !== null)
-                : collectTasksInRange(view, range.from, range.to);
+                ? [detectTaskAtPosition(state, range.head)].filter((task): task is TaskInfo => task !== null)
+                : collectTasksInRange(state, range.from, range.to);
 
         for (const task of rangeTasks) {
             tasks.set(task.from, task);
@@ -480,9 +480,9 @@ function detectTasksInSelectionRanges(view: EditorView): TaskContext | null {
     return buildTaskContext(sortedTasks);
 }
 
-function collectTasksInRange(view: EditorView, from: number, to: number, tree = syntaxTree(view.state)): TaskInfo[] {
+function collectTasksInRange(state: EditorState, from: number, to: number, tree = syntaxTree(state)): TaskInfo[] {
     const tasks: TaskInfo[] = [];
-    const doc = view.state.doc;
+    const doc = state.doc;
 
     // OPTIMIZATION: Iterate the tree ONCE for this selected range
     tree.iterate({
@@ -526,12 +526,12 @@ function collectTasksInRange(view: EditorView, from: number, to: number, tree = 
  * viewer is showing an older render of the note), or when the syntax tree
  * cannot be parsed in time.
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @param viewerTasks - Tasks reported by the viewer (0-based source lines)
  * @returns TaskContext for the viewer tasks, or null
  */
-export function resolveViewerTasks(view: EditorView, viewerTasks: ViewerTask[]): TaskContext | null {
-    const doc = view.state.doc;
+export function resolveViewerTasks(state: EditorState, viewerTasks: ViewerTask[]): TaskContext | null {
+    const doc = state.doc;
     const lines = [...new Map(viewerTasks.map((task) => [task.line, task])).values()].toSorted(
         (a, b) => a.line - b.line
     );
@@ -539,13 +539,13 @@ export function resolveViewerTasks(view: EditorView, viewerTasks: ViewerTask[]):
     if (!lastLine || lastLine.line >= doc.lines) return null;
 
     // The editor may not have parsed this part of a long note yet (e.g. viewer-only layout).
-    const tree = ensureSyntaxTree(view.state, doc.line(lastLine.line + 1).to, VIEWER_TASK_PARSE_TIMEOUT_MS);
+    const tree = ensureSyntaxTree(state, doc.line(lastLine.line + 1).to, VIEWER_TASK_PARSE_TIMEOUT_MS);
     if (!tree) return null;
 
     const tasks: TaskInfo[] = [];
     for (const viewerTask of lines) {
         const line = doc.line(viewerTask.line + 1);
-        const task = collectTasksInRange(view, line.from, line.to, tree).find((found) => found.from === line.from);
+        const task = collectTasksInRange(state, line.from, line.to, tree).find((found) => found.from === line.from);
         if (!task || task.checked !== viewerTask.checked) return null;
         tasks.push(task);
     }
@@ -570,17 +570,17 @@ function buildTaskContext(tasks: TaskInfo[]): TaskContext {
  * Only includes external URLs (not Joplin resources, emails, or anchors).
  * Excludes reference-style links since they can't be updated in place.
  *
- * @param view - CodeMirror EditorView
+ * @param state - CodeMirror editor state
  * @returns LinkSelectionContext if external links found, null otherwise
  */
-function detectLinksInSelection(view: EditorView): LinkSelectionContext | null {
+function detectLinksInSelection(state: EditorState): LinkSelectionContext | null {
     const links: LinkInfo[] = [];
     const seenRanges = new Set<string>(); // Deduplicate by position across ranges
 
-    for (const range of view.state.selection.ranges) {
+    for (const range of state.selection.ranges) {
         // Cursor ranges are handled by the single-link primary-context path
         if (range.from === range.to) continue;
-        collectLinksInRange(view, range.from, range.to, links, seenRanges);
+        collectLinksInRange(state, range.from, range.to, links, seenRanges);
     }
 
     if (links.length === 0) return null;
@@ -602,13 +602,13 @@ function detectLinksInSelection(view: EditorView): LinkSelectionContext | null {
  * position when multiple ranges touch the same link node.
  */
 function collectLinksInRange(
-    view: EditorView,
+    state: EditorState,
     from: number,
     to: number,
     links: LinkInfo[],
     seenRanges: Set<string>
 ): void {
-    const tree = syntaxTree(view.state);
+    const tree = syntaxTree(state);
 
     tree.iterate({
         from: from,
@@ -616,7 +616,7 @@ function collectLinksInRange(
         enter: (node) => {
             switch (node.type.name) {
                 case 'Link': {
-                    const link = buildMarkdownLink(view, node);
+                    const link = buildMarkdownLink(state, node);
                     if (link) {
                         appendUniqueLink(link, links, seenRanges);
                     }
@@ -625,7 +625,7 @@ function collectLinksInRange(
                 }
                 case 'URL':
                 case 'Autolink': {
-                    const link = buildBareUrlLink(view, node);
+                    const link = buildBareUrlLink(state, node);
                     if (link) {
                         appendUniqueLink(link, links, seenRanges);
                     }
@@ -638,8 +638,8 @@ function collectLinksInRange(
     });
 }
 
-function buildMarkdownLink(view: EditorView, node: SyntaxNodeRef): LinkInfo | null {
-    const extracted = extractUrl(node.node, view);
+function buildMarkdownLink(state: EditorState, node: SyntaxNodeRef): LinkInfo | null {
+    const extracted = extractUrl(node.node, state);
     if (!extracted) {
         return null;
     }
@@ -649,7 +649,7 @@ function buildMarkdownLink(view: EditorView, node: SyntaxNodeRef): LinkInfo | nu
         return null;
     }
 
-    const fullLinkText = view.state.doc.sliceString(node.from, node.to);
+    const fullLinkText = state.doc.sliceString(node.from, node.to);
     return {
         url: classified.url,
         type: classified.type,
@@ -662,7 +662,7 @@ function buildMarkdownLink(view: EditorView, node: SyntaxNodeRef): LinkInfo | nu
     };
 }
 
-function buildBareUrlLink(view: EditorView, node: SyntaxNodeRef): LinkInfo | null {
+function buildBareUrlLink(state: EditorState, node: SyntaxNodeRef): LinkInfo | null {
     const parentType = node.node.parent?.type.name;
     const isEmbedded = parentType === 'Image' || parentType === 'HTMLTag' || parentType === 'HTMLBlock';
     const isNestedAutolinkUrl = node.type.name === 'URL' && parentType === 'Autolink';
@@ -670,7 +670,7 @@ function buildBareUrlLink(view: EditorView, node: SyntaxNodeRef): LinkInfo | nul
         return null;
     }
 
-    const urlText = view.state.doc.sliceString(node.from, node.to);
+    const urlText = state.doc.sliceString(node.from, node.to);
     const url = urlText.replace(/^<|>$/g, '');
     const classified = classifyUrl(url);
     if (!classified || classified.type !== LinkType.ExternalUrl) {
