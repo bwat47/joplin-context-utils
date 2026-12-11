@@ -47,28 +47,9 @@ const VIEWER_TASK_PARSE_TIMEOUT_MS = 200;
  */
 export function detectContextAtPosition(state: EditorState, pos: number): EditorContext[] {
     const taskContext = detectTasksInSelectionRanges(state);
-
-    // Check if any range is a real selection (not just a cursor). Covers multiple
-    // selections, including when the main range is a bare cursor but others aren't.
-    const hasNonEmptyRange = state.selection.ranges.some((range) => range.from !== range.to);
-    if (hasNonEmptyRange) {
-        const selectionContexts: EditorContext[] = [];
-
-        if (taskContext) {
-            selectionContexts.push(taskContext);
-        }
-
-        // Check for links across all selection ranges (for batch title fetching)
-        const linkSelection = detectLinksInSelection(state);
-        if (linkSelection) {
-            selectionContexts.push(linkSelection);
-        }
-
-        // Return selection contexts if any found
-        if (selectionContexts.length > 0) {
-            return selectionContexts;
-        }
-        // If selection doesn't contain tasks or links, fall through to normal detection
+    const selectionContexts = detectSelectionContexts(state, taskContext);
+    if (selectionContexts) {
+        return selectionContexts;
     }
 
     const contexts: EditorContext[] = [];
@@ -100,6 +81,41 @@ export function detectContextAtPosition(state: EditorState, pos: number): Editor
     }
 
     return contexts;
+}
+
+/**
+ * Detects batch contexts (tasks, external links) that apply across selection ranges.
+ *
+ * - Single cursor: returns null so normal cursor detection runs.
+ * - Single non-empty selection: returns batch contexts if any were found,
+ *   otherwise null so the selection's position still gets single-target
+ *   contexts (e.g. Copy Code when selecting inside inline code).
+ * - Multiple ranges (cursors, selections, or a mix): always returns only batch
+ *   contexts, possibly empty. Single-target actions (Copy Code, Resource
+ *   Properties, etc.) are ambiguous across several ranges, so they are never offered.
+ *
+ * @returns Batch contexts to use instead of cursor detection, or null to fall through
+ */
+function detectSelectionContexts(state: EditorState, taskContext: TaskContext | null): EditorContext[] | null {
+    const hasMultipleRanges = state.selection.ranges.length > 1;
+    if (!hasMultipleRanges && state.selection.main.empty) {
+        return null;
+    }
+
+    const linkSelection = detectLinksInSelection(state);
+    if (!hasMultipleRanges && !linkSelection && !taskContext) {
+        return null;
+    }
+
+    const selectionContexts: EditorContext[] = [];
+    if (taskContext) {
+        selectionContexts.push(taskContext);
+    }
+    if (linkSelection) {
+        selectionContexts.push(linkSelection);
+    }
+
+    return selectionContexts;
 }
 
 /**
@@ -566,7 +582,8 @@ function buildTaskContext(tasks: TaskInfo[]): TaskContext {
 }
 
 /**
- * Detects external HTTP(S) links across all non-empty CodeMirror selection ranges.
+ * Detects external HTTP(S) links across all CodeMirror selection ranges
+ * (both non-empty selections and cursor positions).
  * Only includes external URLs (not Joplin resources, emails, or anchors).
  * Excludes reference-style links since they can't be updated in place.
  *
@@ -578,8 +595,6 @@ function detectLinksInSelection(state: EditorState): LinkSelectionContext | null
     const seenRanges = new Set<string>(); // Deduplicate by position across ranges
 
     for (const range of state.selection.ranges) {
-        // Cursor ranges are handled by the single-link primary-context path
-        if (range.from === range.to) continue;
         collectLinksInRange(state, range.from, range.to, links, seenRanges);
     }
 

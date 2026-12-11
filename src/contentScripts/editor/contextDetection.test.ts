@@ -187,7 +187,7 @@ describe('contextDetection', () => {
         expect(linkSelection?.links[0]?.url).toBe(url);
     });
 
-    it('aggregates links from mixed cursor and selection ranges, ignoring the cursor', () => {
+    it('aggregates links from mixed cursor and selection ranges', () => {
         const doc = 'cursor https://a.example.com\nselected https://b.example.com';
         const firstUrl = 'https://a.example.com';
         const secondUrl = 'https://b.example.com';
@@ -200,8 +200,89 @@ describe('contextDetection', () => {
         const contexts = detectContextAtPosition(state, cursorPos);
         const linkSelection = getLinkSelection(contexts);
 
-        // Only the non-empty range contributes a link.
-        expect(linkSelection?.links.map((link) => link.url)).toEqual([secondUrl]);
+        expect(linkSelection?.links.map((link) => link.url)).toEqual([firstUrl, secondUrl]);
+    });
+
+    it('aggregates links from multiple cursors on different links', () => {
+        const doc = 'First https://a.example.com\nSecond [B](https://b.example.com)\nThird <https://c.example.com>';
+        const firstUrl = 'https://a.example.com';
+        const secondUrl = 'https://b.example.com';
+        const thirdUrl = 'https://c.example.com';
+        const firstCursor = doc.indexOf(firstUrl) + 3;
+        const secondCursor = doc.indexOf('[B]') + 1;
+        const thirdCursor = doc.indexOf(thirdUrl) + 3;
+        const state = createStateWithRanges(doc, [
+            [thirdCursor, thirdCursor],
+            [firstCursor, firstCursor],
+            [secondCursor, secondCursor],
+        ]);
+        const contexts = detectContextAtPosition(state, thirdCursor);
+        const linkSelection = getLinkSelection(contexts);
+
+        expect(linkSelection).toBeDefined();
+        expect(linkSelection?.links.map((link) => link.url)).toEqual([firstUrl, secondUrl, thirdUrl]);
+        expect(linkSelection?.links[1]?.expectedText).toBe('[B](https://b.example.com)');
+        expect(linkSelection?.links[2]?.expectedText).toBe('<https://c.example.com>');
+    });
+
+    it('deduplicates multiple cursors placed on the same link', () => {
+        const doc = 'See https://a.example.com here';
+        const url = 'https://a.example.com';
+        const from = doc.indexOf(url);
+        const state = createStateWithRanges(doc, [
+            [from + 2, from + 2],
+            [from + 10, from + 10],
+        ]);
+        const contexts = detectContextAtPosition(state, from + 2);
+        const linkSelection = getLinkSelection(contexts);
+
+        expect(linkSelection?.links).toHaveLength(1);
+        expect(linkSelection?.links[0]?.url).toBe(url);
+    });
+
+    it('detects external link when another cursor is on plain text or a non-fetchable link', () => {
+        const doc = 'Plain text\n[Ref][r]\nhttps://b.example.com\n\n[r]: https://a.example.com';
+        const plainCursor = 2;
+        const refCursor = doc.indexOf('[Ref]') + 2;
+        const urlCursor = doc.indexOf('https://b.example.com') + 4;
+        const state = createStateWithRanges(doc, [
+            [plainCursor, plainCursor],
+            [refCursor, refCursor],
+            [urlCursor, urlCursor],
+        ]);
+        const contexts = detectContextAtPosition(state, plainCursor);
+        const linkSelection = getLinkSelection(contexts);
+
+        expect(linkSelection?.links.map((link) => link.url)).toEqual(['https://b.example.com']);
+    });
+
+    it('returns both task and linkSelection contexts for multiple cursors on links in tasks', () => {
+        const doc = '- [ ] https://a.example.com\n- [x] https://b.example.com';
+        const firstCursor = doc.indexOf('https://a.example.com') + 4;
+        const secondCursor = doc.indexOf('https://b.example.com') + 4;
+        const state = createStateWithRanges(doc, [
+            [firstCursor, firstCursor],
+            [secondCursor, secondCursor],
+        ]);
+        const contexts = detectContextAtPosition(state, firstCursor);
+        const taskContext = getContext(contexts, 'task');
+        const linkSelection = getLinkSelection(contexts);
+
+        expect(taskContext?.tasks).toHaveLength(2);
+        expect(linkSelection?.links.map((link) => link.url)).toEqual([
+            'https://a.example.com',
+            'https://b.example.com',
+        ]);
+    });
+
+    it('keeps single cursor on a link as a LinkContext rather than LinkSelectionContext', () => {
+        const doc = 'See https://a.example.com here';
+        const cursorPos = doc.indexOf('https://a.example.com') + 4;
+        const state = createStateWithCursor(doc, cursorPos);
+        const contexts = detectContextAtPosition(state, cursorPos);
+
+        expect(getLinkSelection(contexts)).toBeUndefined();
+        expect(getContext(contexts, 'link')?.url).toBe('https://a.example.com');
     });
 
     it('detects task context on an unchecked task line', () => {
@@ -316,7 +397,7 @@ describe('contextDetection', () => {
         expect(taskContext?.tasks[0]?.lineText).toBe(doc);
     });
 
-    it('detects main cursor code and task context from another cursor', () => {
+    it('omits main cursor code context when another cursor is on a task', () => {
         const doc = 'Use `render` here\n- [ ] Task item';
         const codePos = doc.indexOf('render');
         const taskPos = doc.indexOf('Task item');
@@ -326,14 +407,57 @@ describe('contextDetection', () => {
         ]);
         const contexts = detectContextAtPosition(state, codePos);
 
-        const codeContext = getContext(contexts, 'code');
+        expect(contexts.map((context) => context.contextType)).toEqual(['task']);
         const taskContext = getContext(contexts, 'task');
-
-        expect(codeContext).toBeDefined();
-        expect(codeContext?.code).toBe('render');
-        expect(taskContext).toBeDefined();
         expect(taskContext?.tasks).toHaveLength(1);
         expect(taskContext?.uncheckedCount).toBe(1);
+    });
+
+    it('omits main cursor link context when another cursor is on an external link', () => {
+        const doc = '[Doc](:/0123456789abcdef0123456789abcdef)\nhttps://a.example.com';
+        const resourcePos = doc.indexOf('Doc');
+        const urlPos = doc.indexOf('https://a.example.com') + 4;
+        const state = createStateWithRanges(doc, [
+            [resourcePos, resourcePos],
+            [urlPos, urlPos],
+        ]);
+        const contexts = detectContextAtPosition(state, resourcePos);
+
+        expect(contexts.map((context) => context.contextType)).toEqual(['linkSelection']);
+    });
+
+    it('returns no contexts for multiple cursors without tasks or external links', () => {
+        const doc = '# Heading with `code`\n> Quote text';
+        const codePos = doc.indexOf('code');
+        const quotePos = doc.indexOf('Quote');
+        const state = createStateWithRanges(doc, [
+            [codePos, codePos],
+            [quotePos, quotePos],
+        ]);
+
+        expect(detectContextAtPosition(state, codePos)).toEqual([]);
+    });
+
+    it('returns no contexts for multiple selections without tasks or external links', () => {
+        const doc = 'Use `render` here\nPlain text';
+        const codeFrom = doc.indexOf('render');
+        const plainFrom = doc.indexOf('Plain');
+        const state = createStateWithRanges(doc, [
+            [codeFrom, codeFrom + 'render'.length],
+            [plainFrom, plainFrom + 'Plain'.length],
+        ]);
+
+        expect(detectContextAtPosition(state, codeFrom + 'render'.length)).toEqual([]);
+    });
+
+    it('falls through to cursor detection for a single selection without tasks or links', () => {
+        const doc = 'Use `render` here';
+        const from = doc.indexOf('render');
+        const to = from + 'render'.length;
+        const state = createStateWithSelection(doc, from, to);
+        const contexts = detectContextAtPosition(state, to);
+
+        expect(getContext(contexts, 'code')?.code).toBe('render');
     });
 
     it('detects inline code context', () => {
