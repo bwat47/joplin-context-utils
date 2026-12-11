@@ -83,22 +83,28 @@ export function detectContextAtPosition(state: EditorState, pos: number): Editor
     return contexts;
 }
 
+/**
+ * Detects batch contexts (tasks, external links) that apply across selection ranges.
+ *
+ * - Single cursor: returns null so normal cursor detection runs.
+ * - Single non-empty selection: returns batch contexts if any were found,
+ *   otherwise null so the selection's position still gets single-target
+ *   contexts (e.g. Copy Code when selecting inside inline code).
+ * - Multiple ranges (cursors, selections, or a mix): always returns only batch
+ *   contexts, possibly empty. Single-target actions (Copy Code, Resource
+ *   Properties, etc.) are ambiguous across several ranges, so they are never offered.
+ *
+ * @returns Batch contexts to use instead of cursor detection, or null to fall through
+ */
 function detectSelectionContexts(state: EditorState, taskContext: TaskContext | null): EditorContext[] | null {
-    // Check if any range is a real selection (not just a cursor), or if multiple
-    // cursors are placed. Covers single selections, multiple selections, multiple
-    // cursors, and mixed cursor/selection ranges.
-    const hasNonEmptyRange = state.selection.ranges.some((range) => range.from !== range.to);
-    if (!hasNonEmptyRange && state.selection.ranges.length <= 1) {
+    const { ranges } = state.selection;
+    const hasMultipleRanges = ranges.length > 1;
+    if (!hasMultipleRanges && ranges[0]?.empty !== false) {
         return null;
     }
 
     const linkSelection = detectLinksInSelection(state);
-
-    // Return selection/multi-cursor contexts when a non-empty selection found
-    // tasks or links, or when multiple cursors found external links.
-    // Multiple cursors with only tasks fall through so the main cursor's
-    // primary context (e.g. inline code) is still detected alongside the tasks.
-    if (!linkSelection && !(hasNonEmptyRange && taskContext)) {
+    if (!hasMultipleRanges && !linkSelection && !taskContext) {
         return null;
     }
 

@@ -397,7 +397,7 @@ describe('contextDetection', () => {
         expect(taskContext?.tasks[0]?.lineText).toBe(doc);
     });
 
-    it('detects main cursor code and task context from another cursor', () => {
+    it('omits main cursor code context when another cursor is on a task', () => {
         const doc = 'Use `render` here\n- [ ] Task item';
         const codePos = doc.indexOf('render');
         const taskPos = doc.indexOf('Task item');
@@ -407,14 +407,57 @@ describe('contextDetection', () => {
         ]);
         const contexts = detectContextAtPosition(state, codePos);
 
-        const codeContext = getContext(contexts, 'code');
+        expect(contexts.map((context) => context.contextType)).toEqual(['task']);
         const taskContext = getContext(contexts, 'task');
-
-        expect(codeContext).toBeDefined();
-        expect(codeContext?.code).toBe('render');
-        expect(taskContext).toBeDefined();
         expect(taskContext?.tasks).toHaveLength(1);
         expect(taskContext?.uncheckedCount).toBe(1);
+    });
+
+    it('omits main cursor link context when another cursor is on an external link', () => {
+        const doc = '[Doc](:/0123456789abcdef0123456789abcdef)\nhttps://a.example.com';
+        const resourcePos = doc.indexOf('Doc');
+        const urlPos = doc.indexOf('https://a.example.com') + 4;
+        const state = createStateWithRanges(doc, [
+            [resourcePos, resourcePos],
+            [urlPos, urlPos],
+        ]);
+        const contexts = detectContextAtPosition(state, resourcePos);
+
+        expect(contexts.map((context) => context.contextType)).toEqual(['linkSelection']);
+    });
+
+    it('returns no contexts for multiple cursors without tasks or external links', () => {
+        const doc = '# Heading with `code`\n> Quote text';
+        const codePos = doc.indexOf('code');
+        const quotePos = doc.indexOf('Quote');
+        const state = createStateWithRanges(doc, [
+            [codePos, codePos],
+            [quotePos, quotePos],
+        ]);
+
+        expect(detectContextAtPosition(state, codePos)).toEqual([]);
+    });
+
+    it('returns no contexts for multiple selections without tasks or external links', () => {
+        const doc = 'Use `render` here\nPlain text';
+        const codeFrom = doc.indexOf('render');
+        const plainFrom = doc.indexOf('Plain');
+        const state = createStateWithRanges(doc, [
+            [codeFrom, codeFrom + 'render'.length],
+            [plainFrom, plainFrom + 'Plain'.length],
+        ]);
+
+        expect(detectContextAtPosition(state, codeFrom + 'render'.length)).toEqual([]);
+    });
+
+    it('falls through to cursor detection for a single selection without tasks or links', () => {
+        const doc = 'Use `render` here';
+        const from = doc.indexOf('render');
+        const to = from + 'render'.length;
+        const state = createStateWithSelection(doc, from, to);
+        const contexts = detectContextAtPosition(state, to);
+
+        expect(getContext(contexts, 'code')?.code).toBe('render');
     });
 
     it('detects inline code context', () => {

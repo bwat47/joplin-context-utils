@@ -216,6 +216,13 @@ function extractUrlFromLinkNode(node: SyntaxNode, state: EditorState): string | 
 **Detection Strategy:**
 
 1. **Selection check** - If any CodeMirror selection range contains tasks, aggregate them first (returns single `TaskContext`)
+
+**Multi-range rule (`detectSelectionContexts`):** menu items depend on how many ranges the action targets.
+
+- **Single cursor:** normal cursor detection (primary + secondary contexts).
+- **Single non-empty selection:** batch contexts (`TaskContext`, `LinkSelectionContext`) if found; otherwise falls through to cursor detection at the main head (e.g. Copy Code when selecting inside inline code).
+- **Multiple ranges** (cursors, selections, or mixed): only batch contexts are returned, possibly none. Single-target contexts (link, code, footnote, heading, quote) are never offered because they would silently apply to only the main cursor.
+
 2. **Primary context** - Detect code/links/images via syntax tree (Priority: Code > Links > Images)
 3. **Secondary context** - Check if on a task line (runs alongside primary, enables multi-context support)
 
@@ -291,7 +298,7 @@ Selecting text across tasks in the desktop markdown viewer and right-clicking of
 3. Excludes reference-style links (no inline URL to replace)
 4. Returns `LinkSelectionContext` if external links found
 5. Link batch detection scans all selection ranges (including multiple cursors and mixed cursor/selection ranges), deduplicates overlapping matches, and sorts links by document position
-6. A single bare cursor is handled by the single-link path; multiple cursors without external links fall through to single-cursor detection so the main cursor's primary context is preserved alongside any detected task contexts
+6. A single bare cursor is handled by the single-link path
 
 **Text Replacement:**
 Uses a single batch replacement command for all in-place edits:
