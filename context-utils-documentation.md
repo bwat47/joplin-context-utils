@@ -290,8 +290,8 @@ Selecting text across tasks in the desktop markdown viewer and right-clicking of
 2. Only includes external HTTP(S) URLs (excludes Joplin resources, emails, anchors)
 3. Excludes reference-style links (no inline URL to replace)
 4. Returns `LinkSelectionContext` if external links found
-5. Link batch detection scans all non-empty selection ranges, deduplicates overlapping matches, and sorts links by document position
-6. Cursor-only ranges are handled by the single-link path; mixed cursor/selection ranges use selected links plus any detected task contexts
+5. Link batch detection scans all selection ranges (including multiple cursors and mixed cursor/selection ranges), deduplicates overlapping matches, and sorts links by document position
+6. A single bare cursor is handled by the single-link path; multiple cursors without external links fall through to single-cursor detection so the main cursor's primary context is preserved alongside any detected task contexts
 
 **Text Replacement:**
 Uses a single batch replacement command for all in-place edits:
