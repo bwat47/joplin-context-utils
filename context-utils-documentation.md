@@ -216,15 +216,14 @@ function extractUrlFromLinkNode(node: SyntaxNode, state: EditorState): string | 
 **Detection Strategy:**
 
 1. **Selection check** - If any CodeMirror selection range contains tasks, aggregate them first (returns single `TaskContext`)
+2. **Primary context** - Detect code/links/images via syntax tree (Priority: Code > Links > Images)
+3. **Secondary context** - Check if on a task line (runs alongside primary, enables multi-context support)
 
 **Multi-range rule (`detectSelectionContexts`):** menu items depend on how many ranges the action targets.
 
 - **Single cursor:** normal cursor detection (primary + secondary contexts).
 - **Single non-empty selection:** batch contexts (`TaskContext`, `LinkSelectionContext`) if found; otherwise falls through to cursor detection at the main head (e.g. Copy Code when selecting inside inline code).
 - **Multiple ranges** (cursors, selections, or mixed): only batch contexts are returned, possibly none. Single-target contexts (link, code, footnote, heading, quote) are never offered because they would silently apply to only the main cursor.
-
-2. **Primary context** - Detect code/links/images via syntax tree (Priority: Code > Links > Images)
-3. **Secondary context** - Check if on a task line (runs alongside primary, enables multi-context support)
 
 **Task Detection:**
 Two-step validation to prevent false positives:
