@@ -97,9 +97,8 @@ export function detectContextAtPosition(state: EditorState, pos: number): Editor
  * @returns Batch contexts to use instead of cursor detection, or null to fall through
  */
 function detectSelectionContexts(state: EditorState, taskContext: TaskContext | null): EditorContext[] | null {
-    const { ranges } = state.selection;
-    const hasMultipleRanges = ranges.length > 1;
-    if (!hasMultipleRanges && ranges[0]?.empty !== false) {
+    const hasMultipleRanges = state.selection.ranges.length > 1;
+    if (!hasMultipleRanges && state.selection.main.empty) {
         return null;
     }
 
