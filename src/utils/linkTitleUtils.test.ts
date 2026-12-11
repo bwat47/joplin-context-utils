@@ -160,8 +160,15 @@ describe('linkTitleUtils', () => {
             );
         });
 
-        it('applies the seeded Jira rule ahead of provider lookup', async () => {
-            const result = await fetchLinkTitle('https://team.atlassian.net/browse/PROJ-123', {
+        it.each([
+            'https://team.atlassian.net/browse/PROJ-123',
+            'https://team.atlassian.net/jira/browse/PROJ-123',
+            'https://team.atlassian.net/issues/PROJ-123',
+            'https://team.atlassian.net/jira/issues/PROJ-123',
+            'https://team.atlassian.net/issues?selectedIssue=PROJ-123',
+            'https://team.atlassian.net/jira/software/projects/PROJ/boards/1?selectedIssue=PROJ-123',
+        ])('applies the seeded Jira rule ahead of provider lookup for %s', async (url) => {
+            const result = await fetchLinkTitle(url, {
                 linkPreviewApiKey: 'test-key',
                 linkTitleRules: DEFAULT_JIRA_RULES,
             });
